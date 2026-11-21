@@ -1,0 +1,9 @@
+# K-REPRO — phụ thuộc Python (pin version cụ thể ở Stage 1 sau khi test)
+# openai: client OpenAI-compatible để gọi DeepSeek (function calling gốc, KHÔNG MCP)
+openai
+# pyyaml: đọc config/config.yaml
+pyyaml
+# pexpect: điều khiển VM qua serial console (run_cmd/read_dmesg)
+pexpect
+# jsonschema: validate result.json / run.jsonl theo schemas/
+jsonschema

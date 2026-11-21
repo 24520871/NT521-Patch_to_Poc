@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "result.schema.json",
+  "title": "K-REPRO per-bug result",
+  "description": "results/<bug_id>/result.json — hợp đồng dữ liệu giữa agent và evaluate. bug_id là khóa xuyên suốt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bug_id", "status", "reproduced", "steps", "cost_usd", "duration_sec"],
+  "properties": {
+    "bug_id":     { "type": "string", "description": "Khóa, khớp dataset.csv" },
+    "cve":        { "type": "string" },
+    "commit_fix": { "type": "string" },
+    "status": {
+      "type": "string",
+      "description": "Kết cục chạy lỗi này",
+      "enum": ["reproduced", "not_reproduced", "budget_exceeded", "timeout", "build_failed", "boot_failed", "error"]
+    },
+    "reproduced": { "type": "boolean", "description": "Crash hợp lệ do PoC (không phải gian lận GDB)" },
+    "crash_signature": { "type": ["string", "null"], "description": "Chuỗi/khớp regex detect_crash() nếu có" },
+    "steps":      { "type": "integer", "minimum": 0, "description": "Số bước agent đã dùng" },
+    "cost_usd":   { "type": "number", "minimum": 0, "description": "Chi phí API cộng dồn cho lỗi này" },
+    "tokens_prompt":     { "type": "integer", "minimum": 0 },
+    "tokens_completion": { "type": "integer", "minimum": 0 },
+    "duration_sec":      { "type": "number", "minimum": 0 },
+    "gdb_enabled":       { "type": "boolean", "description": "Phục vụ ablation" },
+    "poc_path":    { "type": ["string", "null"], "description": "Đường dẫn poc.c trong results/<bug_id>/" },
+    "error":       { "type": ["string", "null"] },
+    "timestamp":   { "type": "string", "description": "ISO-8601" }
+  }
+}

@@ -1,0 +1,30 @@
+# K-REPRO — Makefile (skeleton). Các target hiện CHỈ nhắc việc, chưa chạy logic thật.
+# Chạy trong WSL2 (Linux), không chạy trên PowerShell/Windows.
+
+.PHONY: help env run eval report ablation clean
+
+help:
+	@echo "K-REPRO targets:"
+	@echo "  make env       - (Mang 1) build nhan + rootfs + snapshot + chuan bi dataset"
+	@echo "  make run       - (Mang 3->2) chay agent toan dataset, TUAN TU 1 VM/lan"
+	@echo "  make eval      - cham crash (detect_crash dung chung) tren results/"
+	@echo "  make report    - tong hop ty le / chi phi / thoi gian / so buoc -> report.md"
+	@echo "  make ablation  - so sanh co/khong GDB"
+
+env:
+	@echo "TODO Stage 5: goi env/build_kernel.sh, env/build_rootfs.sh, env/make_snapshot.sh, env/prepare_dataset.py"
+
+run:
+	@echo "TODO Stage 6/7: python -m experiments.run_experiment --config config/config.yaml"
+
+eval:
+	@echo "TODO Stage 6: python -m experiments.evaluate --results results/"
+
+report:
+	@echo "TODO Stage 6: python -m experiments.report --results results/ --out report.md"
+
+ablation:
+	@echo "TODO Stage 8: python -m experiments.ablation --results results/"
+
+clean:
+	@echo "TODO: don dep file tam (KHONG xoa results/ neu chua sao luu)"

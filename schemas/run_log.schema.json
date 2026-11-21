@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "run_log.schema.json",
+  "title": "K-REPRO run log line",
+  "description": "run.jsonl — MỘT dòng JSON cho MỖI bước agent. Append-only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bug_id", "step", "role"],
+  "properties": {
+    "bug_id": { "type": "string" },
+    "step":   { "type": "integer", "minimum": 0 },
+    "role": {
+      "type": "string",
+      "description": "Vai trò bản ghi trong 1 bước",
+      "enum": ["system", "user", "assistant", "tool_call", "tool_result"]
+    },
+    "content":   { "type": ["string", "null"], "description": "Nội dung text (đã cắt nếu dài)" },
+    "tool_name": { "type": ["string", "null"], "description": "Tên hàm khi role=tool_call/tool_result" },
+    "tool_args": { "type": ["object", "null"], "description": "Tham số (json.loads từ arguments)" },
+    "tool_call_id": { "type": ["string", "null"] },
+    "tokens_prompt":     { "type": ["integer", "null"], "minimum": 0 },
+    "tokens_completion": { "type": ["integer", "null"], "minimum": 0 },
+    "cost_usd_step":     { "type": ["number", "null"], "minimum": 0, "description": "Chi phí riêng bước này" },
+    "cost_usd_cumulative": { "type": ["number", "null"], "minimum": 0 },
+    "crash_detected":    { "type": ["boolean", "null"] },
+    "timestamp": { "type": "string", "description": "ISO-8601" }
+  }
+}

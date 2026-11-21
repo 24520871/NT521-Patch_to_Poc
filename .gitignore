@@ -1,0 +1,41 @@
+# ===== K-REPRO .gitignore =====
+# TUYỆT ĐỐI không commit: PoC, ảnh nhân, rootfs, snapshot, log, config thật, khóa API.
+
+# Kết quả chạy (PoC, log, result.json) — nằm trong results/, KHÔNG commit
+results/*
+!results/.gitkeep
+
+# Config thật (chứa đường dẫn máy, có thể lộ thông tin) — chỉ commit config.example.yaml
+config/config.yaml
+
+# Khóa API / biến môi trường
+.env
+*.key
+
+# Ảnh nhân & vmlinux (nặng, sinh ra từ build)
+env/build/
+*.bzImage
+bzImage
+vmlinux
+*.img
+initramfs*
+
+# Rootfs & snapshot VM
+*.qcow2
+*.raw
+rootfs*
+snapshots/
+
+# Log
+*.log
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Dữ liệu nguồn nhân (clone về build, rất nặng)
+linux/
+kernel-src/

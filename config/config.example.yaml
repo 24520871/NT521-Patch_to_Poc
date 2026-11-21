@@ -1,0 +1,50 @@
+# K-REPRO — config mẫu. Copy sang config/config.yaml (gitignored) rồi sửa theo máy.
+# KHÔNG đặt khóa API ở đây — khóa đọc từ biến môi trường DEEPSEEK_API_KEY.
+
+llm:
+  provider: deepseek
+  base_url: "https://api.deepseek.com/v1"   # tương thích chuẩn OpenAI
+  model: "deepseek-flash"
+  temperature: 0.4
+  max_tokens: 4096
+  # Giá token (USD / 1K token) để estimate_cost() — ĐIỀN giá thực DeepSeek Flash ở Stage 1
+  price_per_1k_prompt: 0.0
+  price_per_1k_completion: 0.0
+
+budget:
+  usd_total: 20.0        # trần toàn bộ dự án
+  usd_per_bug: 1.0       # trần mỗi lỗi -> vượt thì status=budget_exceeded
+  warn_at_fraction: 0.7  # cảnh báo khi đạt 70% ngân sách
+
+loop:
+  max_steps: 40          # chặn lặp vô hạn
+  timeout_sec: 1800      # timeout mỗi lỗi (giây)
+  tool_output_max_chars: 4000  # cắt output tool dài trước khi nối vào messages
+
+agent:
+  tools:                 # bật/tắt từng nhóm tool
+    code_browse: true
+    vm_manage: true
+    console: true
+    gdb: false           # TÙY CHỌN — biến ablation, bật ở Stage 8
+
+vm:
+  qemu_bin: "qemu-system-x86_64"
+  memory: "2G"
+  smp: 2
+  enable_kvm: true       # cần /dev/kvm (WSL2 nested virt); tắt -> TCG rất chậm
+  gdb_port: 1234         # gdbstub QEMU (-s)
+  serial_timeout_sec: 30
+
+paths:
+  # Đường dẫn trong WSL2 (ví dụ). SỬA theo máy bạn.
+  kernel_src: "./linux"            # cây mã nhân clone về để build
+  build_dir: "./env/build"         # nơi chứa bzImage / vmlinux / rootfs.img
+  snapshots_dir: "./env/build/snapshots"
+  dataset: "./dataset/dataset.csv"
+  results_dir: "./results"
+  ccache: true
+
+dataset:
+  force_has_race_false: true       # ép has_race=false cho mọi dòng (loại race condition)
+  spare_bugs: 4                    # chọn dư 3-4 lỗi dự phòng (ca không build/không boot ~16%)

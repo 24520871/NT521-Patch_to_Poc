@@ -1,0 +1,2 @@
+# Thư mục output (results/<bug_id>/: result.json, run.jsonl, poc.c, console.log).
+# Nội dung bị .gitignore — KHÔNG commit PoC/log. Giữ thư mục bằng file này.
