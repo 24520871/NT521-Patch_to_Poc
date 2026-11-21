@@ -17,13 +17,15 @@
     },
     "reproduced": { "type": "boolean", "description": "Crash hợp lệ do PoC (không phải gian lận GDB)" },
     "crash_signature": { "type": ["string", "null"], "description": "Chuỗi/khớp regex detect_crash() nếu có" },
-    "steps":      { "type": "integer", "minimum": 0, "description": "Số bước agent đã dùng" },
+    "steps":      { "type": "integer", "minimum": 0, "description": "Số bước agent đã dùng (lượt LLM)" },
+    "poc_iterations": { "type": ["integer", "null"], "minimum": 0, "description": "Số lần compile_and_upload (so với ~7.4 vòng TB bài báo)" },
     "cost_usd":   { "type": "number", "minimum": 0, "description": "Chi phí API cộng dồn cho lỗi này" },
     "tokens_prompt":     { "type": "integer", "minimum": 0 },
     "tokens_completion": { "type": "integer", "minimum": 0 },
     "duration_sec":      { "type": "number", "minimum": 0 },
     "gdb_enabled":       { "type": "boolean", "description": "Phục vụ ablation" },
     "poc_path":    { "type": ["string", "null"], "description": "Đường dẫn poc.c trong results/<bug_id>/" },
+    "analysis_path": { "type": ["string", "null"], "description": "Đường dẫn analysis.md — report root-cause + cách trigger do agent viết" },
     "error":       { "type": ["string", "null"] },
     "timestamp":   { "type": "string", "description": "ISO-8601" }
   }

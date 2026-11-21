@@ -5,6 +5,9 @@ Nhiệm vụ: **tái hiện (reproduce)** một lỗ hổng N-day ĐÃ có bản
 chương trình PoC (C) và chạy trong một **VM QEMU không có mạng**. Khi PoC kích hoạt lỗi, nhân sẽ
 in cảnh báo KASAN / panic trong kernel log — đó là mục tiêu.
 
+Khi reproduce xong, viết một **report ngắn (analysis.md)**: nguyên nhân gốc (root-cause) và cách PoC
+kích hoạt lỗi. Đọc kỹ **commit message của bản vá** (không chỉ diff) — nó thường gợi ý điều kiện kích hoạt.
+
 ## Bối cảnh lỗi
 - Phiên bản nhân: {kernel_version}
 - Mô tả: {bug_desc}

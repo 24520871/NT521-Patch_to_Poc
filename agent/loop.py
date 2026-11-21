@@ -12,7 +12,7 @@ Luồng run_one():
         crashed hợp lệ -> reproduced, break
         cost >= trần / step >= max_steps / quá timeout -> break
     stop_vm()
-    ghi results/<bug_id>/result.json (đúng schema)
+    ghi results/<bug_id>/result.json (đúng schema) + analysis.md (report root-cause do agent viết)
 """
 
 from agent.detect import detect_crash  # HÀM DÙNG CHUNG — không định nghĩa lại ở đây
@@ -28,13 +28,21 @@ def run_one(bug: dict, config: dict) -> dict:
     Returns:
         result dict (bug_id, status, reproduced, steps, cost_usd, duration_sec, ...).
 
+    BỘ ĐẾM (để so sánh với SyzDirect & thống kê):
+        - duration_sec: bấm giờ wall-clock, t0 = time.monotonic() ngay đầu run_one,
+          duration_sec = time.monotonic() - t0 ở cuối (gồm cả thời gian build/boot? -> KHÔNG,
+          chỉ tính từ start_vm tới khi kết thúc reproduce, để công bằng với "time-to-reproduce").
+        - steps: đếm số lượt LLM; cost_usd: lấy từ llm.estimate_cost().
+        - poc_iterations: đếm số lần compile_and_upload (so với 7.4 vòng TB của bài báo).
+
     TODO Stage 4:
         - reset_vm(bug_id) để trạng thái bộ nhớ sạch trước mỗi lần thử.
         - dựng messages từ system_prompt + show_patch(bug_id).
         - vòng lặp: llm.chat -> dispatch tool_calls -> read_dmesg -> detect_crash.
         - tôn trọng budget.usd_per_bug, loop.max_steps, loop.timeout_sec.
         - chống gian lận: nếu crash đến từ thao tác GDB sửa bộ nhớ/gọi hàm nhân -> reproduced=False.
-        - ghi run.jsonl mỗi bước; ghi result.json cuối cùng.
+        - ghi run.jsonl mỗi bước; ghi result.json + analysis.md cuối cùng.
+        - analysis.md: lấy report cuối của agent (root-cause + cách trigger); lưu analysis_path vào result.json.
     """
     raise NotImplementedError("TODO Stage 4: implement run_one()")
 

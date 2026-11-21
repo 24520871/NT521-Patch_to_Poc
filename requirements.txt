@@ -7,3 +7,5 @@ pyyaml
 pexpect
 # jsonschema: validate result.json / run.jsonl theo schemas/
 jsonschema
+# scipy: fisher_exact cho ablation GDB on/off (thống kê nhẹ trong report)
+scipy

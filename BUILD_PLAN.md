@@ -12,7 +12,7 @@ một **LLM agent**. Mục đích **học thuật / phòng thủ**.
 
 | Hạng mục | Chốt |
 |---|---|
-| Số lỗi | 15–20 lỗi, ưu tiên **OOB**, **loại race condition** (`has_race=false`) |
+| Số lỗi | **Thuần OOB non-race**; KernelCTF chỉ có ~15–16 ca OOB nên thực tế ~**10–15 ca** (đạt "đủ tốt" ≥10). Loại race (`has_race=false`) |
 | Ngân sách | ~20 USD tổng; trần mặc định ~1 USD/lỗi |
 | LLM | **DeepSeek Flash**, API tương thích OpenAI. Base `https://api.deepseek.com/v1`, model `deepseek-flash` |
 | Nối LLM ↔ tool | **Function calling GỐC** (`tools`/`tool_calls`). **KHÔNG MCP, KHÔNG tự parse JSON** |
@@ -96,7 +96,12 @@ bug_id, cve, commit_fix, subsystem, bug_type, has_race, kernel_version, source_u
 mã nhân từ git.kernel.org hoặc mirror `torvalds/linux`.
 
 **`results/<bug_id>/`**: `result.json` (đúng `result.schema.json`), `run.jsonl` (1 dòng/bước, đúng
-`run_log.schema.json`), `poc.c`, `console.log`. **`bug_id` là khóa xuyên suốt.**
+`run_log.schema.json`), `poc.c`, `console.log`, **`analysis.md`** (report root-cause + cách trigger do
+agent viết — như bài báo gốc). **`bug_id` là khóa xuyên suốt.**
+
+**Bộ đếm per-ca** (để so sánh + thống kê): `duration_sec` (bấm giờ wall-clock từ start_vm tới khi
+kết thúc reproduce — KHÔNG tính thời gian build/boot offline), `steps` (số lượt LLM), `cost_usd`,
+`poc_iterations` (số lần compile_and_upload). Lưu trong `result.json`.
 
 **`detect_crash()` là MỘT hàm chung** (`agent/detect.py`) cho cả `loop.py` và `evaluate.py`.
 Mẫu crash: `BUG: KASAN | KASAN: | Kernel panic | general protection fault | Oops | WARNING:`.
@@ -183,9 +188,9 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 ### Stage 4 — loop + detect
 - [ ] `detect_crash()` khớp CRASH_PATTERNS, loại benign, trả signature
 - [ ] `run_one()` dựng messages, lặp chat→dispatch tool→dmesg→detect, tôn trọng budget/max_steps/timeout
-- [ ] Ghi `run.jsonl` mỗi bước + `result.json` cuối (validate schema)
+- [ ] Ghi `run.jsonl` mỗi bước + `result.json` + `analysis.md` cuối (validate schema)
 - [ ] Chặn gian lận GDB = thất bại
-- [ ] ✅ **Hoàn thành:** 1 lỗi chạy hết vòng lặp, sinh result.json hợp lệ
+- [ ] ✅ **Hoàn thành:** 1 lỗi chạy hết vòng lặp, sinh result.json + analysis.md hợp lệ
 
 ### Stage 5 — env (build nhân + rootfs + snapshot)
 - [ ] `build_kernel.sh` build bzImage+vmlinux từ `<commit_fix>^` với `kernel.config`
@@ -199,11 +204,13 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 - [ ] `run_experiment.py` lặp dataset tuần tự, cộng dồn cost toàn cục + cảnh báo 70%
 - [ ] `evaluate.py` dùng chung `detect_crash`
 - [ ] `report.py` sinh report.md (tỷ lệ/chi phí/thời gian/số bước)
+- [ ] Thống kê nhẹ: tỷ lệ + Wilson CI; phân bố cost/time/steps (mean/median/p90); one-shot %; subsystem. (Tránh p-value 1 nhóm; Fisher chỉ cho ablation GDB on/off ở Stage 8)
+- [ ] So sánh với SyzDirect: lấy số TỪ BÀI BÁO (Table 9: 42%, 11.74h/18.85h), đặt cạnh số TB của ta (phút). GHI RÕ caveat khác tập dữ liệu → chỉ so bậc độ lớn, không apples-to-apples
 - [ ] **Pilot 2–3 lỗi** đo chi phí thật → ngoại suy; chỉnh `max_steps`/số lỗi nếu vượt
 - [ ] ✅ **Hoàn thành:** có report.md cho pilot + ước lượng chi phí full
 
-### Stage 7 — chạy full 15–20 lỗi
-- [ ] Điền 15–20 lỗi (+3–4 dự phòng) vào `dataset.csv`, build nhân từng lỗi
+### Stage 7 — chạy full (thuần OOB, ~10–15 lỗi)
+- [ ] Điền lỗi OOB non-race (+3–4 dự phòng) vào `dataset.csv`, build nhân từng lỗi
 - [ ] Chạy full tuần tự trong ngân sách ~20 USD
 - [ ] ✅ **Hoàn thành:** ≥10 lỗi end-to-end + report.md tổng (tỷ lệ/chi phí/thời gian)
 
