@@ -81,6 +81,8 @@ Build nhân + chạy QEMU diễn ra trong **WSL2** trên máy Windows 11 này.
 | `agent/tools/{code_browse,vm_manage,console,gdb}.py` | 4 nhóm tool |
 | `agent/tools/__init__.py` | Đăng ký `TOOLS` schema (từ docstring) — **không MCP** |
 | `env/build_kernel.sh` · `build_rootfs.sh` · `make_snapshot.sh` · `kernel.config` · `prepare_dataset.py` | Chuẩn bị nhân/rootfs/snapshot/dataset |
+| `env/setup_stage0.sh` | Dựng môi trường WSL2 (apt + venv + kiểm KVM/key); idempotent, mỗi máy tự chạy |
+| `env/pack_infra.sh` · `unpack_infra.sh` | **Chia sẻ hạ tầng đa máy**: Người 1 `pack` artifact → máy khác `unpack` + kiểm khớp dataset |
 | `experiments/{run_experiment,evaluate,report,ablation}.py` | Điều phối chạy, chấm, báo cáo, ablation |
 | `results/` | Output (gitignored) |
 
@@ -142,6 +144,11 @@ Bật/tắt qua `config.yaml > agent.tools.<nhóm>`. **Tối giản để chạy
 - Snapshot: qcow2 overlay (reset = overlay mới từ base, vài giây) hoặc `savevm/loadvm`.
 - Nạp PoC vào VM không mạng: **virtio-9p share** (khuyến nghị) hoặc `base64 -d` + here-doc qua serial.
 - **Đo sớm ca không build/không boot (~16%)** → chọn **dư 3–4 lỗi dự phòng** (`config.dataset.spare_bugs`).
+- **Build 1 lần, dùng chung (nhóm nhiều máy).** Mỗi lỗi vẫn build riêng 1 nhân (`<commit_fix>^`), nhưng **chỉ build trên 1 máy** (Người 1), tránh build trùng ×N người. Artifact sinh ra đặt theo `bug_id`:
+  `env/build/<bug_id>/bzImage` (+`vmlinux` nếu dùng GDB), `env/build/rootfs.img` (chung), `env/build/snapshots/<bug_id>.qcow2`.
+  Ship sang máy khác: `make pack` → chuyển `krepro-infra.tar.gz` (qua Drive/USB/scp, **không commit**) → máy nhận `make unpack T=<file>`.
+  `config.paths` để **tương đối** (`./env/build`) nên bung đúng layout là khỏi sửa config. `dataset.csv` đi qua git.
+  Snapshot `.qcow2` portable nếu QEMU 2 máy cùng dòng; lệch version thì máy nhận tạo lại nhanh bằng `make_snapshot.sh <bug_id>` (chỉ boot, không build).
 
 ---
 
@@ -221,11 +228,19 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 
 **Lệnh tổng:**
 ```bash
-make env     # Stage 5: build nhân + rootfs + snapshot + dataset
+make env     # Stage 5: build nhân + rootfs + snapshot + dataset   (chỉ Người 1)
+make pack    # đóng gói env/build/ -> krepro-infra.tar.gz           (chỉ Người 1, để ship)
+make unpack T=krepro-infra.tar.gz   # máy nhận: bung + kiểm khớp dataset
 make run     # Stage 6/7: chạy agent toàn dataset, tuần tự
 make eval    # chấm crash
 make report  # tổng hợp
 ```
+
+**Quy trình nhóm 3 máy (mỗi người 1 WSL2 riêng):**
+1. Cả 3 máy: `git clone` + `bash env/setup_stage0.sh` + `export DEEPSEEK_API_KEY` (độc lập, song song).
+2. **Người 1** (env/build): `make env` build 15 nhân → `make pack` → gửi `krepro-infra.tar.gz`.
+3. **Người 3** (loop/experiments) & ai chạy thực nghiệm: `make unpack T=...` → `make run`.
+   Pha viết code dùng mock, **không cần** nhân; chỉ cần artifact khi chạy thực nghiệm thật.
 
 ---
 

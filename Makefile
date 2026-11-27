@@ -1,11 +1,13 @@
 # K-REPRO — Makefile (skeleton). Các target hiện CHỈ nhắc việc, chưa chạy logic thật.
 # Chạy trong WSL2 (Linux), không chạy trên PowerShell/Windows.
 
-.PHONY: help env run eval report ablation clean
+.PHONY: help env run eval report ablation pack unpack clean
 
 help:
 	@echo "K-REPRO targets:"
 	@echo "  make env       - (Mang 1) build nhan + rootfs + snapshot + chuan bi dataset"
+	@echo "  make pack      - (Mang 1) dong goi env/build/ -> krepro-infra.tar.gz de ship"
+	@echo "  make unpack T=<file.tar.gz> - (may nhan) bung ha tang + kiem khop dataset"
 	@echo "  make run       - (Mang 3->2) chay agent toan dataset, TUAN TU 1 VM/lan"
 	@echo "  make eval      - cham crash (detect_crash dung chung) tren results/"
 	@echo "  make report    - tong hop ty le / chi phi / thoi gian / so buoc -> report.md"
@@ -13,6 +15,13 @@ help:
 
 env:
 	@echo "TODO Stage 5: goi env/build_kernel.sh, env/build_rootfs.sh, env/make_snapshot.sh, env/prepare_dataset.py"
+
+pack:
+	bash env/pack_infra.sh
+
+unpack:
+	@test -n "$(T)" || { echo "Dung: make unpack T=<file.tar.gz>"; exit 1; }
+	bash env/unpack_infra.sh "$(T)"
 
 run:
 	@echo "TODO Stage 6/7: python -m experiments.run_experiment --config config/config.yaml"
