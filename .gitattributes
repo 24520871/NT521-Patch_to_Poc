@@ -1,0 +1,3 @@
+# Scripts chay trong WSL2/Linux: ep LF, tranh CRLF lam hong bash shebang
+*.sh text eol=lf
+env/kernel.config text eol=lf
