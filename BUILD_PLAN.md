@@ -210,11 +210,18 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 - [ ] ✅ **Hoàn thành:** 1 lỗi chạy hết vòng lặp, sinh result.json + analysis.md hợp lệ
 
 ### Stage 5 — env (build nhân + rootfs + snapshot)
-- [ ] `build_kernel.sh` build bzImage+vmlinux từ `<commit_fix>^` với `kernel.config`
-- [ ] `build_rootfs.sh` tạo rootfs BusyBox (serial shell, no net)
-- [ ] `make_snapshot.sh` lưu snapshot sạch
-- [ ] `prepare_dataset.py` đọc CSV + ép `has_race=false`
-- [ ] Chạy **1 lỗi end-to-end THỦ CÔNG**
+
+**Script ĐÃ XONG** (phần env/, điều phối bằng `make env`):
+- [x] `build_kernel.sh` build bzImage+vmlinux từ `<commit_fix>^` với `kernel.config`
+      (out-of-tree `O=`, defconfig+kvm_guest.config merge fragment, ccache)
+- [x] `build_rootfs.sh` tạo rootfs BusyBox (serial ttyS0, 9p share `/poc`, no net) — *đã chạy thật, ra `rootfs.img`*
+- [x] `make_snapshot.sh` lưu snapshot sạch (`savevm clean` qua QEMU monitor; reset_vm `-loadvm`)
+- [x] `prepare_dataset.py` đọc CSV + ép `has_race=false` (validate header/dup, CLI + `--pairs`) — *đã test*
+- [x] `env/kernel.config` fragment thật (KASAN inline + panic-on-oops + DWARF5 + virtio-9p)
+- [x] `make env` điều phối: validate dataset → rootfs → (mỗi bug) build_kernel + make_snapshot
+
+**Chờ dataset thật + build (runtime, Stage 7 / chạy tay):**
+- [ ] Chạy **1 lỗi end-to-end THỦ CÔNG** (cần 1 dòng OOB trong `dataset.csv` + cây nguồn nhân)
 - [ ] ✅ **Hoàn thành:** thấy **KASAN/panic trong dmesg** của VM cho lỗi mẫu
 
 ### Stage 6 — experiments + pilot
