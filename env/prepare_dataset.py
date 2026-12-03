@@ -117,8 +117,12 @@ def _summary(bugs: list[dict]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    path = argv[0] if argv else DEFAULT_DATASET
-    print(f"[prepare_dataset] đọc {path}")
+    # --pairs: in 'bug_id<TAB>commit_fix' mỗi dòng (cho vòng lặp 'make env'); im lặng phần khác.
+    pairs = "--pairs" in argv
+    positional = [a for a in argv if not a.startswith("-")]
+    path = positional[0] if positional else DEFAULT_DATASET
+    if not pairs:
+        print(f"[prepare_dataset] đọc {path}")
     try:
         bugs = load_dataset(path)
     except FileNotFoundError:
@@ -127,6 +131,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"  LỖI dataset: {exc}", file=sys.stderr)
         return 1
+    if pairs:
+        for b in bugs:
+            print(f"{b['bug_id']}\t{b['commit_fix']}")
+        return 0
     _summary(bugs)
     print("[prepare_dataset] OK — dataset hợp lệ (has_race đã ép False)")
     return 0

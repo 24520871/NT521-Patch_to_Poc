@@ -24,8 +24,23 @@ doctor:
 	@if [ -x .venv/bin/python ]; then .venv/bin/python env/doctor.py; \
 	else python3 env/doctor.py; fi
 
+# ----- Stage 5: build nhan + rootfs + snapshot (Nguoi 1) --------------------
+# Python cua venv neu co (de prepare_dataset dung dung moi truong).
+PY := $(shell [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)
+DATASET := ./dataset/dataset.csv
+
 env:
-	@echo "TODO Stage 5: goi env/build_kernel.sh, env/build_rootfs.sh, env/make_snapshot.sh, env/prepare_dataset.py"
+	@echo "[env] 1/3 validate dataset"
+	@$(PY) env/prepare_dataset.py $(DATASET)
+	@echo "[env] 2/3 build rootfs chung"
+	@bash env/build_rootfs.sh
+	@echo "[env] 3/3 build nhan + snapshot cho tung bug (tuan tu)"
+	@$(PY) env/prepare_dataset.py --pairs $(DATASET) | while IFS=$$'\t' read -r bug sha; do \
+		echo "[env]  -> $$bug ($$sha)"; \
+		bash env/build_kernel.sh "$$bug" "$$sha"; \
+		bash env/make_snapshot.sh "$$bug"; \
+	done
+	@echo "[env] XONG. (dataset rong -> khong co bug nao de build; dien lo o Stage 7)"
 
 pack:
 	bash env/pack_infra.sh
