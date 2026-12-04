@@ -175,9 +175,9 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 - [ ] ✅ **Hoàn thành:** môi trường build + QEMU + Python đều chạy; key đọc được từ env
 
 ### Stage 1 — llm_client (DeepSeek + function calling)
-- [ ] `LLMClient.__init__` khởi tạo OpenAI client trỏ DeepSeek (key từ env)
-- [ ] `chat()` truyền `tools`, nhận `tool_calls`; cập nhật `Usage`
-- [ ] `estimate_cost()` + điền `price_per_1k_*` thật vào config
+- [x] `LLMClient.__init__` khởi tạo OpenAI client trỏ DeepSeek (key từ env)
+- [x] `chat()` truyền `tools`, nhận `tool_calls`; cập nhật `Usage`
+- [x] `estimate_cost()` + điền `price_per_1k_*` thật vào config
 - [ ] Sửa mọi docstring/README nhắc "MCP" → function calling gốc
 - [ ] ✅ **Hoàn thành:** gọi thật DeepSeek, model trả về 1 `tool_call` cho tool test, cost cộng đúng
 
@@ -188,7 +188,7 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 - [ ] ✅ **Hoàn thành:** chạy được 1 lệnh trong VM và đọc lại dmesg từ host
 
 ### Stage 3 — code_browse
-- [ ] `show_patch` (`git show <commit_fix>`), `read_file` (theo khoảng dòng), `grep_code`
+- [x] `show_patch` (`git show <commit_fix>`), `read_file` (theo khoảng dòng), `grep_code`
 - [ ] (tùy chọn) `find_symbol`/`find_refs` (ctags/cscope)
 - [ ] ✅ **Hoàn thành:** agent lấy được diff + đọc vùng mã liên quan
 
