@@ -233,10 +233,15 @@ WSL2 + KVM, GCC 13.3.0, QEMU 8.2.2). Chỉ tick khi có bằng chứng thật:
     backtrace dùng ORC, GDB dùng DWARF → chưa cần đổi
 - [x] **Boot VM** — KVM boot tới marker "K-REPRO rootfs ready" + shell BusyBox sau ~3s, serial ttyS0, không mạng
 - [x] **Tạo snapshot sạch** — `make_snapshot.sh` rc=0, tự thoát (~6s); `qemu-img snapshot -l` có `clean`
-      (429 MiB, VM clock 00:00:02.876); `qemu-img check`: "No errors were found on the image"
+      (429 MiB); `qemu-img check`: "No errors were found on the image"
 - [x] **Khôi phục snapshot** — `-loadvm clean` (trên BẢN SAO qcow2; sha256 bản gốc không đổi) → VM running,
-      shell `~ #` trả lời lệnh (BusyBox v1.36.1, `uname -r` đúng nhân), serial không có KASAN/Oops/panic
-- [ ] `make env` chạy trọn MỘT lệnh — chưa chạy; các bước trên được chạy tay riêng lẻ bằng chính các script đó
+      shell `~ #` trả lời lệnh (BusyBox v1.36.1, `uname -r` đúng nhân), không có banner boot (resume, không
+      cold boot), serial không có KASAN/Oops/panic
+- [x] **`make env` chạy trọn MỘT lệnh** — rc=0, ~50s: validate dataset → rootfs → build_kernel (0 object biên
+      dịch lại, bzImage giữ nguyên sha256) → make_snapshot (snapshot `clean` mới, VM clock 00:00:03.753,
+      `qemu-img check` sạch, restore lại OK như trên). rootfs.img sinh lại: nội dung cpio giống hệt bản cũ.
+  - Lần chạy đầu FAIL: recipe chạy bằng `/bin/sh` (dash) nên `IFS=$'\t'` (bashism) không tách được cặp
+    bug/sha; vòng lặp cũng không dừng khi build_kernel lỗi. Đã sửa Makefile (IFS tab POSIX + `|| exit 1`).
 - [ ] ✅ **Hoàn thành — kiểm chứng chẩn đoán runtime:** thấy **báo cáo KASAN/panic trong dmesg** của VM cho lỗi mẫu.
       **CHƯA LÀM.** Thiếu bằng chứng: chưa có log serial/dmesg nào từ VM này chứa báo cáo KASAN
       tại `qfq_change_class` (sch_qfq.c). Các log hiện có chỉ là boot/khôi phục sạch (0 dòng KASAN/Oops/panic).
