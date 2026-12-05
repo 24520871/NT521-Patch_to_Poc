@@ -220,9 +220,27 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 - [x] `env/kernel.config` fragment thật (KASAN inline + panic-on-oops + DWARF5 + virtio-9p)
 - [x] `make env` điều phối: validate dataset → rootfs → (mỗi bug) build_kernel + make_snapshot
 
-**Chờ dataset thật + build (runtime, Stage 7 / chạy tay):**
-- [ ] Chạy **1 lỗi end-to-end THỦ CÔNG** (cần 1 dòng OOB trong `dataset.csv` + cây nguồn nhân)
-- [ ] ✅ **Hoàn thành:** thấy **KASAN/panic trong dmesg** của VM cho lỗi mẫu
+**Kiểm chứng hạ tầng với 1 lỗi mẫu: CVE-2023-31436** (chạy tay từng script, 2026-12-05;
+WSL2 + KVM, GCC 13.3.0, QEMU 8.2.2). Chỉ tick khi có bằng chứng thật:
+- [x] **Dataset** — `dataset.csv` = header + đúng 1 dòng (CVE-2023-31436, fix `3037933448f6`).
+      `prepare_dataset.py` → "OK — dataset hợp lệ", rc=0; `--pairs` → `CVE-2023-31436<TAB>3037933448f60f9acb705997eae62013ecb81e0d`, rc=0
+- [x] **Build nhân** — `build_kernel.sh` rc=0 tại `829cca4d1783` (= fix^, cây nguồn sạch).
+      `bzImage` 6.3.0-rc6-00126-g829cca4d1783; `vmlinux` ELF có DWARF v5 (`.debug_info`…), không strip;
+      có symbol `qfq_change_class`, `kasan_report`. `.config`: KASAN/GENERIC/INLINE/STACK=y,
+      DEBUG_INFO_DWARF5=y, PANIC_ON_OOPS=y, NET_SCH_QFQ=y, 9P_FS/NET_9P/NET_9P_VIRTIO/VIRTIO_PCI=y
+  - GCC 13: thêm `-Wno-array-bounds` qua KCFLAGS (chính sách upstream 0da6e5fd6c37), không sửa nguồn nhân
+  - Lưu ý: `CONFIG_FRAME_POINTER=y` trong fragment KHÔNG có hiệu lực (defconfig chọn `UNWINDER_ORC`);
+    backtrace dùng ORC, GDB dùng DWARF → chưa cần đổi
+- [x] **Boot VM** — KVM boot tới marker "K-REPRO rootfs ready" + shell BusyBox sau ~3s, serial ttyS0, không mạng
+- [x] **Tạo snapshot sạch** — `make_snapshot.sh` rc=0, tự thoát (~6s); `qemu-img snapshot -l` có `clean`
+      (429 MiB, VM clock 00:00:02.876); `qemu-img check`: "No errors were found on the image"
+- [x] **Khôi phục snapshot** — `-loadvm clean` (trên BẢN SAO qcow2; sha256 bản gốc không đổi) → VM running,
+      shell `~ #` trả lời lệnh (BusyBox v1.36.1, `uname -r` đúng nhân), serial không có KASAN/Oops/panic
+- [ ] `make env` chạy trọn MỘT lệnh — chưa chạy; các bước trên được chạy tay riêng lẻ bằng chính các script đó
+- [ ] ✅ **Hoàn thành — kiểm chứng chẩn đoán runtime:** thấy **báo cáo KASAN/panic trong dmesg** của VM cho lỗi mẫu.
+      **CHƯA LÀM.** Thiếu bằng chứng: chưa có log serial/dmesg nào từ VM này chứa báo cáo KASAN
+      tại `qfq_change_class` (sch_qfq.c). Các log hiện có chỉ là boot/khôi phục sạch (0 dòng KASAN/Oops/panic).
+      ⇒ **Stage 5 CHƯA hoàn thành** cho tới khi có log này.
 
 ### Stage 6 — experiments + pilot
 - [ ] `run_experiment.py` lặp dataset tuần tự, cộng dồn cost toàn cục + cảnh báo 70%
