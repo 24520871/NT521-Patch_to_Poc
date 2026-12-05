@@ -66,9 +66,10 @@ make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" kvm_guest.config \
 
 say "merge fragment chung: ${FRAGMENT}"
 [ -f "${FRAGMENT}" ] || die "thiếu ${FRAGMENT}"
+OBJ_DIR_ABS="$(cd "${OBJ_DIR}" && pwd)"
 ( cd "${KERNEL_SRC}" && ./scripts/kconfig/merge_config.sh -m \
-    -O "$(readlink -f "${OBJ_DIR}")" \
-    "$(readlink -f "${OBJ_DIR}")/.config" "${FRAGMENT}" )
+    -O "${OBJ_DIR_ABS}" \
+    "${OBJ_DIR_ABS}/.config" "${FRAGMENT}" )
 make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" olddefconfig
 
 # --- 3) Build bzImage (giữ vmlinux cho GDB/backtrace) ------------------------
