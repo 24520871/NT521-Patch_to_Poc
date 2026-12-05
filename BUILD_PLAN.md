@@ -167,12 +167,22 @@ Bật/tắt qua `config.yaml > agent.tools.<nhóm>`. **Tối giản để chạy
 Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** Mỗi stage có ô tiêu chí hoàn thành (✅).
 
 ### Stage 0 — Môi trường WSL2
+
+**Tooling đã xong** (tự động hóa + cổng xác nhận, chạy trên MỖI máy):
+- [x] `env/setup_stage0.sh` — idempotent: kiểm KVM/CPU → `apt` cài gói → tạo `.venv` + `pip install` →
+      tự `cp config.example.yaml config.yaml` nếu thiếu → chạy `doctor` làm cổng cuối (`make setup`).
+- [x] `env/doctor.py` — cổng xác nhận read-only (không sudo): kiểm bins build+QEMU, import requirements,
+      `config.yaml`, `DEEPSEEK_API_KEY`; phân biệt BẮT BUỘC (quyết định exit code) vs TÙY CHỌN
+      (KVM/ccache/gdb → chỉ cảnh báo); in gợi ý apt/pip (`make doctor`).
+- [x] `.env.example` — mẫu nạp khóa từ env (`.env` gitignored; chỉ commit mẫu).
+
+**Chạy trên máy (per-machine, doctor xác nhận):**
 - [ ] WSL2 sẵn sàng; `ls -l /dev/kvm` có thiết bị (hoặc chấp nhận TCG chậm)
 - [ ] Cài: build-essential, bc, flex, bison, libelf-dev, libssl-dev, ccache, qemu-system-x86, busybox-static, gdb, cpio
-- [ ] `python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
-- [ ] `cp config/config.example.yaml config/config.yaml` + sửa `paths.*` theo máy
+- [ ] `.venv` + `pip install -r requirements.txt`
+- [ ] `config/config.yaml` có (setup tự tạo) + sửa `paths.*` theo máy
 - [ ] `export DEEPSEEK_API_KEY=sk-...` (KHÔNG ghi vào file)
-- [ ] ✅ **Hoàn thành:** môi trường build + QEMU + Python đều chạy; key đọc được từ env
+- [ ] ✅ **Hoàn thành:** `make doctor` trả mã **0** (build + QEMU + Python + key đều sẵn sàng; KVM có thể bỏ qua)
 
 ### Stage 1 — llm_client (DeepSeek + function calling)
 - [x] `LLMClient.__init__` khởi tạo OpenAI client trỏ DeepSeek (key từ env)
@@ -200,12 +210,42 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 - [ ] ✅ **Hoàn thành:** 1 lỗi chạy hết vòng lặp, sinh result.json + analysis.md hợp lệ
 
 ### Stage 5 — env (build nhân + rootfs + snapshot)
-- [ ] `build_kernel.sh` build bzImage+vmlinux từ `<commit_fix>^` với `kernel.config`
-- [ ] `build_rootfs.sh` tạo rootfs BusyBox (serial shell, no net)
-- [ ] `make_snapshot.sh` lưu snapshot sạch
-- [ ] `prepare_dataset.py` đọc CSV + ép `has_race=false`
-- [ ] Chạy **1 lỗi end-to-end THỦ CÔNG**
-- [ ] ✅ **Hoàn thành:** thấy **KASAN/panic trong dmesg** của VM cho lỗi mẫu
+
+**Script ĐÃ XONG** (phần env/, điều phối bằng `make env`):
+- [x] `build_kernel.sh` build bzImage+vmlinux từ `<commit_fix>^` với `kernel.config`
+      (out-of-tree `O=`, defconfig+kvm_guest.config merge fragment, ccache)
+- [x] `build_rootfs.sh` tạo rootfs BusyBox (serial ttyS0, 9p share `/poc`, no net) — *đã chạy thật, ra `rootfs.img`*
+- [x] `make_snapshot.sh` lưu snapshot sạch (`savevm clean` qua QEMU monitor; reset_vm `-loadvm`)
+- [x] `prepare_dataset.py` đọc CSV + ép `has_race=false` (validate header/dup, CLI + `--pairs`) — *đã test*
+- [x] `env/kernel.config` fragment thật (KASAN inline + panic-on-oops + DWARF5 + virtio-9p)
+- [x] `make env` điều phối: validate dataset → rootfs → (mỗi bug) build_kernel + make_snapshot
+
+**Kiểm chứng hạ tầng với 1 lỗi mẫu: CVE-2023-31436** (chạy tay từng script, 2026-12-05;
+WSL2 + KVM, GCC 13.3.0, QEMU 8.2.2). Chỉ tick khi có bằng chứng thật:
+- [x] **Dataset** — `dataset.csv` = header + đúng 1 dòng (CVE-2023-31436, fix `3037933448f6`).
+      `prepare_dataset.py` → "OK — dataset hợp lệ", rc=0; `--pairs` → `CVE-2023-31436<TAB>3037933448f60f9acb705997eae62013ecb81e0d`, rc=0
+- [x] **Build nhân** — `build_kernel.sh` rc=0 tại `829cca4d1783` (= fix^, cây nguồn sạch).
+      `bzImage` 6.3.0-rc6-00126-g829cca4d1783; `vmlinux` ELF có DWARF v5 (`.debug_info`…), không strip;
+      có symbol `qfq_change_class`, `kasan_report`. `.config`: KASAN/GENERIC/INLINE/STACK=y,
+      DEBUG_INFO_DWARF5=y, PANIC_ON_OOPS=y, NET_SCH_QFQ=y, 9P_FS/NET_9P/NET_9P_VIRTIO/VIRTIO_PCI=y
+  - GCC 13: thêm `-Wno-array-bounds` qua KCFLAGS (chính sách upstream 0da6e5fd6c37), không sửa nguồn nhân
+  - Lưu ý: `CONFIG_FRAME_POINTER=y` trong fragment KHÔNG có hiệu lực (defconfig chọn `UNWINDER_ORC`);
+    backtrace dùng ORC, GDB dùng DWARF → chưa cần đổi
+- [x] **Boot VM** — KVM boot tới marker "K-REPRO rootfs ready" + shell BusyBox sau ~3s, serial ttyS0, không mạng
+- [x] **Tạo snapshot sạch** — `make_snapshot.sh` rc=0, tự thoát (~6s); `qemu-img snapshot -l` có `clean`
+      (429 MiB); `qemu-img check`: "No errors were found on the image"
+- [x] **Khôi phục snapshot** — `-loadvm clean` (trên BẢN SAO qcow2; sha256 bản gốc không đổi) → VM running,
+      shell `~ #` trả lời lệnh (BusyBox v1.36.1, `uname -r` đúng nhân), không có banner boot (resume, không
+      cold boot), serial không có KASAN/Oops/panic
+- [x] **`make env` chạy trọn MỘT lệnh** — rc=0, ~50s: validate dataset → rootfs → build_kernel (0 object biên
+      dịch lại, bzImage giữ nguyên sha256) → make_snapshot (snapshot `clean` mới, VM clock 00:00:03.753,
+      `qemu-img check` sạch, restore lại OK như trên). rootfs.img sinh lại: nội dung cpio giống hệt bản cũ.
+  - Lần chạy đầu FAIL: recipe chạy bằng `/bin/sh` (dash) nên `IFS=$'\t'` (bashism) không tách được cặp
+    bug/sha; vòng lặp cũng không dừng khi build_kernel lỗi. Đã sửa Makefile (IFS tab POSIX + `|| exit 1`).
+- [ ] ✅ **Hoàn thành — kiểm chứng chẩn đoán runtime:** thấy **báo cáo KASAN/panic trong dmesg** của VM cho lỗi mẫu.
+      **CHƯA LÀM.** Thiếu bằng chứng: chưa có log serial/dmesg nào từ VM này chứa báo cáo KASAN
+      tại `qfq_change_class` (sch_qfq.c). Các log hiện có chỉ là boot/khôi phục sạch (0 dòng KASAN/Oops/panic).
+      ⇒ **Stage 5 CHƯA hoàn thành** cho tới khi có log này.
 
 ### Stage 6 — experiments + pilot
 - [ ] `run_experiment.py` lặp dataset tuần tự, cộng dồn cost toàn cục + cảnh báo 70%
@@ -256,6 +296,8 @@ make report  # tổng hợp
 ## 11. Trạng thái hiện tại & việc tiếp theo
 
 **Hiện tại:** skeleton (cấu trúc + stub docstring) đã dựng; chưa điền logic thật; `dataset.csv` chỉ header.
+**Stage 0 tooling ĐÃ XONG** (`setup_stage0.sh` + `doctor.py` + `.env.example`, có `make setup`/`make doctor`);
+mỗi máy chạy `make setup` tới khi `make doctor` trả mã 0 là hoàn tất Stage 0. **Tiếp theo: Stage 1 — `llm_client`.**
 
 **Thứ tự điền thân (khớp §9):**
 `llm_client` → `console`/`vm_manage` → `code_browse` → `loop`/`detect` → `env/*` →

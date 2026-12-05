@@ -1,1 +1,2 @@
 bug_id,cve,commit_fix,subsystem,bug_type,has_race,kernel_version,source_url,kernelctf_slug,notes
+CVE-2023-31436,CVE-2023-31436,3037933448f60f9acb705997eae62013ecb81e0d,net/sched,oob-write,false,6.3.0-rc5,https://github.com/google/security-research/tree/master/pocs/linux/kernelctf/CVE-2023-31436_mitigation,CVE-2023-31436_mitigation,"qfq_change_class: MTU-derived lmax can exceed QFQ_MIN_LMAX; upstream commit includes KASAN slab-out-of-bounds report"
