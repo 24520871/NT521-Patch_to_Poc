@@ -71,7 +71,11 @@ done
 say "shell sẵn sàng sau ${waited}s → lưu snapshot '${SNAP_NAME}'"
 
 # HMP qua monitor socket: savevm rồi quit sạch.
-printf 'savevm %s\nquit\n' "${SNAP_NAME}" | socat - "UNIX-CONNECT:${MON_SOCK}" >/dev/null
+# socat mặc định đóng kết nối 0.5s sau EOF stdin (-t 0.5) — savevm (~400 MiB) lâu hơn thế,
+# nên dòng 'quit' bị mất và QEMU chạy mãi. -t giữ kết nối tới khi QEMU tự đóng socket sau quit.
+SAVEVM_TIMEOUT="${SAVEVM_TIMEOUT:-120}"
+printf 'savevm %s\nquit\n' "${SNAP_NAME}" \
+  | socat -t "${SAVEVM_TIMEOUT}" - "UNIX-CONNECT:${MON_SOCK}" >/dev/null
 wait "${QPID}" 2>/dev/null || true
 QPID=""
 
