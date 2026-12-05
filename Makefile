@@ -35,12 +35,17 @@ env:
 	@echo "[env] 2/3 build rootfs chung"
 	@bash env/build_rootfs.sh
 	@echo "[env] 3/3 build nhan + snapshot cho tung bug (tuan tu)"
-	@$(PY) env/prepare_dataset.py --pairs $(DATASET) | while IFS=$$'\t' read -r bug sha; do \
+	@# Recipe chay bang /bin/sh (dash): KHONG dung $$'\t' (bashism -> IFS thanh '$$','\','t').
+	@# Loi o buoc nao thi dung ngay (|| exit 1), khong tao snapshot tu bzImage cu.
+	@pairs="$$($(PY) env/prepare_dataset.py --pairs $(DATASET))" || exit 1; \
+	tab="$$(printf '\t')"; \
+	printf '%s\n' "$$pairs" | while IFS="$$tab" read -r bug sha; do \
+		[ -n "$$bug" ] || continue; \
 		echo "[env]  -> $$bug ($$sha)"; \
-		bash env/build_kernel.sh "$$bug" "$$sha"; \
-		bash env/make_snapshot.sh "$$bug"; \
+		bash env/build_kernel.sh "$$bug" "$$sha" || exit 1; \
+		bash env/make_snapshot.sh "$$bug" || exit 1; \
 	done
-	@echo "[env] XONG. (dataset rong -> khong co bug nao de build; dien lo o Stage 7)"
+	@echo "[env] XONG. (dataset rong thi buoc 3/3 khong build gi)"
 
 pack:
 	bash env/pack_infra.sh
