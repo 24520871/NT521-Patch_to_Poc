@@ -10,7 +10,7 @@ say() { printf '\n==== %s ====\n' "$1"; }
 ok()  { printf '  [OK]  %s\n' "$1"; }
 warn(){ printf '  [!!]  %s\n' "$1"; }
 
-say "1/5  Kiểm /dev/kvm (tăng tốc QEMU)"
+say "1/6  Kiểm /dev/kvm (tăng tốc QEMU)"
 if [ -e /dev/kvm ]; then
   ok "/dev/kvm có"
   if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -23,20 +23,20 @@ else
   warn "Bật nested virt: tạo %UserProfile%\\.wslconfig với [wsl2] nestedVirtualization=true rồi wsl --shutdown"
 fi
 
-say "2/5  CPU hỗ trợ ảo hóa?"
+say "2/6  CPU hỗ trợ ảo hóa?"
 if egrep -qc '(vmx|svm)' /proc/cpuinfo; then
   ok "CPU có cờ vmx/svm"
 else
   warn "CPU không lộ vmx/svm trong WSL → KVM khó chạy"
 fi
 
-say "3/5  Cài gói hệ thống (apt)"
+say "3/6  Cài gói hệ thống (apt)"
 PKGS="build-essential bc flex bison libelf-dev libssl-dev ccache qemu-system-x86 busybox-static gdb cpio python3-venv python3-pip git"
 sudo apt-get update -qq
 sudo apt-get install -y $PKGS
 ok "đã cài: $PKGS"
 
-say "4/5  Python venv + requirements"
+say "4/6  Python venv + requirements"
 if [ ! -d .venv ]; then
   python3 -m venv .venv
   ok "tạo .venv"
@@ -49,7 +49,7 @@ pip install -q --upgrade pip
 pip install -q -r requirements.txt
 ok "đã cài requirements.txt"
 
-say "5/5  Kiểm khóa API + config"
+say "5/6  Kiểm khóa API + config"
 if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
   ok "DEEPSEEK_API_KEY đã set (độ dài ${#DEEPSEEK_API_KEY})"
 else
@@ -58,8 +58,16 @@ fi
 if [ -f config/config.yaml ]; then
   ok "config/config.yaml có"
 else
-  warn "thiếu config/config.yaml → cp config/config.example.yaml config/config.yaml"
+  cp config/config.example.yaml config/config.yaml
+  ok "đã tạo config/config.yaml từ mẫu (nhớ sửa paths.* theo máy)"
 fi
 
-say "XONG Stage 0"
-echo "Nếu mọi mục [OK] (trừ KVM có thể bỏ qua) → môi trường sẵn sàng sang Stage 1."
+say "6/6  Xác nhận bằng doctor"
+# Chạy cổng xác nhận trong venv để kiểm cả import requirements.
+# doctor trả mã != 0 nếu còn mục bắt buộc hỏng -> không nuốt lỗi.
+if .venv/bin/python env/doctor.py; then
+  say "XONG Stage 0 — môi trường sẵn sàng sang Stage 1"
+else
+  warn "Stage 0 CHƯA đạt — sửa các mục [FAIL] ở trên rồi chạy lại: bash env/setup_stage0.sh"
+  warn "(nếu chỉ thiếu DEEPSEEK_API_KEY: export DEEPSEEK_API_KEY=sk-... rồi 'make doctor')"
+fi
