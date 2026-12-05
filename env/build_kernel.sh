@@ -73,8 +73,21 @@ OBJ_DIR_ABS="$(cd "${OBJ_DIR}" && pwd)"
 make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" olddefconfig
 
 # --- 3) Build bzImage (giữ vmlinux cho GDB/backtrace) ------------------------
+# GCC >= 13 + cây cũ: Kconfig của cây chỉ tắt -Warray-bounds cho gcc-11/12
+# (CC_NO_ARRAY_BOUNDS), nên với CONFIG_WERROR=y gcc-13 báo lỗi giả (vd. tg3.c).
+# Upstream sửa bằng 0da6e5fd6c37 "gcc: disable '-Warray-bounds' for gcc-13 too"
+# (v6.4). Ở đây áp ĐÚNG chính sách đó qua KCFLAGS, KHÔNG sửa nguồn nhân.
+# Chỉ là cảnh báo lúc biên dịch → không ảnh hưởng instrument KASAN.
+KCFLAGS="${KCFLAGS:-}"
+GCC_MAJOR="$(gcc -dumpversion | cut -d. -f1)"
+if [ "${GCC_MAJOR}" -ge 13 ] && ! grep -q '^CONFIG_CC_NO_ARRAY_BOUNDS=y' "${OBJ_DIR}/.config"; then
+  KCFLAGS="${KCFLAGS:+${KCFLAGS} }-Wno-array-bounds"
+  say "gcc-${GCC_MAJOR}: cây chưa có 0da6e5fd6c37 → KCFLAGS+=-Wno-array-bounds"
+fi
+
 say "build bzImage -j${JOBS} (có thể lâu)…"
-make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" CC="${CC}" -j"${JOBS}" bzImage
+make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" CC="${CC}" KCFLAGS="${KCFLAGS}" \
+  -j"${JOBS}" bzImage
 
 cp -f "${OBJ_DIR}/arch/x86/boot/bzImage" "${OUT_DIR}/bzImage"
 cp -f "${OBJ_DIR}/vmlinux" "${OUT_DIR}/vmlinux"
