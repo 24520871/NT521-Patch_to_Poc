@@ -203,11 +203,11 @@ Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** M
 - [ ] ✅ **Hoàn thành:** agent lấy được diff + đọc vùng mã liên quan
 
 ### Stage 4 — loop + detect
-- [ ] `detect_crash()` khớp CRASH_PATTERNS, loại benign, trả signature
-- [ ] `run_one()` dựng messages, lặp chat→dispatch tool→dmesg→detect, tôn trọng budget/max_steps/timeout
-- [ ] Ghi `run.jsonl` mỗi bước + `result.json` + `analysis.md` cuối (validate schema)
-- [ ] Chặn gian lận GDB = thất bại
-- [ ] ✅ **Hoàn thành:** 1 lỗi chạy hết vòng lặp, sinh result.json + analysis.md hợp lệ
+- [x] `detect_crash()` khớp CRASH_PATTERNS, loại benign, trả signature (dòng log khớp)
+- [x] `run_one()` dựng messages, lặp chat→dispatch tool→dmesg→detect, tôn trọng budget/max_steps/timeout
+- [x] Ghi `run.jsonl` mỗi bước + `result.json` + `analysis.md` cuối (khóa khớp schema)
+- [x] Chặn gian lận GDB = thất bại (`_CHEAT_TOOL_NAMES` → `reproduced=False`)
+- [ ] ✅ **Hoàn thành:** 1 lỗi chạy hết vòng lặp, sinh result.json + analysis.md hợp lệ *(code xong + test logic offline; chờ chạy thật với kernel + API ở Stage 6 pilot)*
 
 ### Stage 5 — env (build nhân + rootfs + snapshot)
 

@@ -74,7 +74,7 @@ class LLMClient:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             price_prompt_1k=self.price_per_1k_prompt,
-            price_completion_1k=self.price_completion_1k,
+            price_completion_1k=self.price_per_1k_completion,
         )
         return resp.choices[0].message
 

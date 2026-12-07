@@ -15,42 +15,367 @@ Luồng run_one():
     ghi results/<bug_id>/result.json (đúng schema) + analysis.md (report root-cause do agent viết)
 """
 
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
 from agent.detect import detect_crash  # HÀM DÙNG CHUNG — không định nghĩa lại ở đây
+from agent.llm_client import LLMClient
+from agent.tools import get_dispatch_table, get_tools
+from agent.tools import code_browse, console, vm_manage
+
+# Tên các tool GDB có thể SỬA bộ nhớ/gọi hàm nhân = gian lận nếu tạo ra crash.
+# GDB theo thiết kế chỉ QUAN SÁT (Stage 8); nếu xuất hiện tool ghi/gọi -> đánh dấu cheat.
+_CHEAT_TOOL_NAMES = {
+    "write_mem", "set_var", "set_mem", "call_func", "call",
+    "gdb_write_mem", "gdb_set_var", "gdb_call", "poke",
+}
+
+_SYSTEM_PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "system_prompt.md"
 
 
-def run_one(bug: dict, config: dict) -> dict:
-    """Chạy agent tái hiện MỘT lỗi; trả về dict khớp schemas/result.schema.json.
-
-    Args:
-        bug: 1 dòng dataset (bug_id, cve, commit_fix, ...).
-        config: config đã load (budget, loop, agent.tools, vm, paths).
-
-    Returns:
-        result dict (bug_id, status, reproduced, steps, cost_usd, duration_sec, ...).
-
-    BỘ ĐẾM (để so sánh với SyzDirect & thống kê):
-        - duration_sec: bấm giờ wall-clock, t0 = time.monotonic() ngay đầu run_one,
-          duration_sec = time.monotonic() - t0 ở cuối (gồm cả thời gian build/boot? -> KHÔNG,
-          chỉ tính từ start_vm tới khi kết thúc reproduce, để công bằng với "time-to-reproduce").
-        - steps: đếm số lượt LLM; cost_usd: lấy từ llm.estimate_cost().
-        - poc_iterations: đếm số lần compile_and_upload (so với 7.4 vòng TB của bài báo).
-
-    TODO Stage 4:
-        - reset_vm(bug_id) để trạng thái bộ nhớ sạch trước mỗi lần thử.
-        - dựng messages từ system_prompt + show_patch(bug_id).
-        - vòng lặp: llm.chat -> dispatch tool_calls -> read_dmesg -> detect_crash.
-        - tôn trọng budget.usd_per_bug, loop.max_steps, loop.timeout_sec.
-        - chống gian lận: nếu crash đến từ thao tác GDB sửa bộ nhớ/gọi hàm nhân -> reproduced=False.
-        - ghi run.jsonl mỗi bước; ghi result.json + analysis.md cuối cùng.
-        - analysis.md: lấy report cuối của agent (root-cause + cách trigger); lưu analysis_path vào result.json.
-    """
-    raise NotImplementedError("TODO Stage 4: implement run_one()")
+# --------------------------------------------------------------------------- #
+# Tiện ích                                                                     #
+# --------------------------------------------------------------------------- #
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
-def dispatch_tool_call(tool_call, config: dict) -> str:
+def _truncate(text: str, max_chars: int) -> str:
+    text = text if isinstance(text, str) else str(text)
+    if max_chars and len(text) > max_chars:
+        return text[:max_chars] + f"\n... [output truncated at {max_chars} chars]"
+    return text
+
+
+def _bug_description(bug: dict) -> str:
+    parts = []
+    for key in ("cve", "subsystem", "bug_type"):
+        val = (bug.get(key) or "").strip()
+        if val:
+            parts.append(f"{key}={val}")
+    notes = (bug.get("notes") or "").strip()
+    head = "; ".join(parts)
+    return f"{head}\n{notes}".strip() if notes else head
+
+
+def _build_system_prompt(bug: dict, patch_diff: str) -> str:
+    try:
+        template = _SYSTEM_PROMPT_PATH.read_text(encoding="utf-8")
+    except OSError:
+        template = (
+            "Bạn là agent tái hiện lỗ hổng nhân Linux trong VM QEMU cô lập.\n"
+            "Bối cảnh: {bug_desc}\nPhiên bản: {kernel_version}\nDiff vá:\n```\n{patch_diff}\n```\n"
+        )
+    return (
+        template
+        .replace("{bug_desc}", _bug_description(bug))
+        .replace("{kernel_version}", (bug.get("kernel_version") or "unknown").strip())
+        .replace("{patch_diff}", patch_diff or "(không lấy được diff — hãy gọi tool show_patch)")
+    )
+
+
+def _log_line(fp, record: dict) -> None:
+    """Ghi 1 dòng JSON vào run.jsonl (append-only), chỉ gồm khóa hợp lệ của schema."""
+    record.setdefault("timestamp", _now_iso())
+    fp.write(json.dumps(record, ensure_ascii=False) + "\n")
+    fp.flush()
+
+
+def _assistant_message_to_dict(msg: Any) -> dict:
+    """Chuyển message của OpenAI SDK thành dict để nối lại vào `messages`."""
+    out: dict[str, Any] = {"role": "assistant", "content": msg.content or ""}
+    tool_calls = getattr(msg, "tool_calls", None)
+    if tool_calls:
+        out["tool_calls"] = [
+            {
+                "id": tc.id,
+                "type": "function",
+                "function": {
+                    "name": tc.function.name,
+                    "arguments": tc.function.arguments or "{}",
+                },
+            }
+            for tc in tool_calls
+        ]
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Dispatch                                                                     #
+# --------------------------------------------------------------------------- #
+def dispatch_tool_call(tool_call: Any, config: dict) -> str:
     """Thực thi một tool_call cục bộ theo call.function.name + json.loads(arguments).
 
-    TODO Stage 4: map tên hàm -> hàm Python trong agent/tools/*, trả chuỗi kết quả
-    (đã cắt theo loop.tool_output_max_chars) để nối vào messages dưới role="tool".
+    Trả chuỗi kết quả (CHƯA cắt — caller tự cắt theo loop.tool_output_max_chars).
     """
-    raise NotImplementedError("TODO Stage 4")
+    name = tool_call.function.name
+    raw_args = tool_call.function.arguments or "{}"
+    try:
+        args = json.loads(raw_args) if raw_args.strip() else {}
+    except json.JSONDecodeError as exc:
+        return f"ERROR: arguments của '{name}' không phải JSON hợp lệ: {exc}"
+    if not isinstance(args, dict):
+        return f"ERROR: arguments của '{name}' phải là object JSON, nhận: {type(args).__name__}"
+
+    table = get_dispatch_table(config)
+    fn = table.get(name)
+    if fn is None:
+        return f"ERROR: tool '{name}' không tồn tại hoặc không được bật trong config."
+
+    try:
+        result = fn(**args)
+    except TypeError as exc:
+        return f"ERROR: tham số sai cho '{name}': {exc}"
+    except Exception as exc:  # noqa: BLE001 — tool lỗi không được làm sập vòng lặp
+        return f"ERROR: '{name}' ném ngoại lệ: {exc}"
+    return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
+
+
+# --------------------------------------------------------------------------- #
+# Vòng lặp chính                                                              #
+# --------------------------------------------------------------------------- #
+def run_one(bug: dict, config: dict) -> dict:
+    """Chạy agent tái hiện MỘT lỗi; trả về dict khớp schemas/result.schema.json."""
+    bug_id = (bug.get("bug_id") or bug.get("cve") or "unknown").strip()
+
+    loop_cfg = config.get("loop", {})
+    budget_cfg = config.get("budget", {})
+    paths_cfg = config.get("paths", {})
+
+    max_steps = int(loop_cfg.get("max_steps", 40))
+    timeout_sec = float(loop_cfg.get("timeout_sec", 1800))
+    tool_output_max = int(loop_cfg.get("tool_output_max_chars", 4000))
+    usd_per_bug = float(budget_cfg.get("usd_per_bug", 1.0))
+    gdb_enabled = bool(config.get("agent", {}).get("tools", {}).get("gdb", False))
+
+    # Cho các tool host biết config (kernel_src, build_dir, vm...).
+    code_browse.set_default_config(config)
+    vm_manage.set_default_config(config)
+
+    results_root = Path(paths_cfg.get("results_dir", "./results"))
+    out_dir = results_root / bug_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    runlog_path = out_dir / "run.jsonl"
+    poc_path = out_dir / "poc.c"
+    analysis_path = out_dir / "analysis.md"
+
+    # Bộ đếm per-ca.
+    steps = 0
+    poc_iterations = 0
+    reproduced = False
+    crash_signature: str | None = None
+    status = "not_reproduced"
+    error: str | None = None
+    cheat_used = False
+    last_assistant_text = ""
+    last_poc_source: str | None = None
+
+    llm = LLMClient(config)
+    tools = get_tools(config)
+
+    t0 = time.monotonic()
+    runlog_fp = runlog_path.open("w", encoding="utf-8")
+
+    try:
+        # 1) Lấy diff bản vá để nhồi vào system prompt (nếu có kernel_src).
+        try:
+            patch_diff = code_browse.show_patch(bug_id)
+        except Exception as exc:  # noqa: BLE001
+            patch_diff = f"(show_patch lỗi: {exc})"
+
+        system_prompt = _build_system_prompt(bug, patch_diff)
+        messages: list[dict] = [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": (
+                    f"Hãy tái hiện lỗi '{bug_id}'. Đọc kỹ diff/commit, suy ra điều kiện kích hoạt, "
+                    "viết PoC C, biên dịch & nạp vào VM, chạy rồi đọc dmesg. Lặp tới khi thấy "
+                    "KASAN/panic. Khi xong, viết report root-cause ngắn gọn."
+                ),
+            },
+        ]
+        _log_line(runlog_fp, {"bug_id": bug_id, "step": 0, "role": "system",
+                              "content": _truncate(system_prompt, tool_output_max)})
+
+        # 2) Boot VM từ snapshot sạch.
+        boot_msg = vm_manage.start_vm(bug_id)
+        _log_line(runlog_fp, {"bug_id": bug_id, "step": 0, "role": "tool_result",
+                              "tool_name": "start_vm", "content": _truncate(boot_msg, tool_output_max)})
+        if isinstance(boot_msg, str) and boot_msg.startswith("ERROR"):
+            status = "boot_failed"
+            error = boot_msg
+            raise _StopLoop
+
+        # 3) Vòng lặp agent.
+        for step in range(1, max_steps + 1):
+            # Chặn ngân sách / thời gian TRƯỚC khi gọi API (chỗ tốn tiền).
+            if llm.estimate_cost() >= usd_per_bug:
+                status = "budget_exceeded"
+                break
+            if time.monotonic() - t0 >= timeout_sec:
+                status = "timeout"
+                break
+
+            steps = step
+            cost_before = llm.estimate_cost()
+            try:
+                msg = llm.chat(messages, tools=tools)
+            except Exception as exc:  # noqa: BLE001 — lỗi API
+                status = "error"
+                error = f"LLM chat lỗi ở step {step}: {exc}"
+                break
+
+            step_cost = llm.estimate_cost() - cost_before
+            if msg.content:
+                last_assistant_text = msg.content
+
+            messages.append(_assistant_message_to_dict(msg))
+            _log_line(runlog_fp, {
+                "bug_id": bug_id, "step": step, "role": "assistant",
+                "content": _truncate(msg.content or "", tool_output_max),
+                "tokens_prompt": llm.usage.prompt_tokens,
+                "tokens_completion": llm.usage.completion_tokens,
+                "cost_usd_step": round(step_cost, 6),
+                "cost_usd_cumulative": round(llm.estimate_cost(), 6),
+            })
+
+            tool_calls = getattr(msg, "tool_calls", None)
+
+            # 3a) Không gọi tool -> agent kết luận. Kiểm tra dmesg lần cuối rồi dừng.
+            if not tool_calls:
+                final_log = vm_manage.get_active_session() and console.read_dmesg(200) or ""
+                crashed, sig = detect_crash(final_log)
+                if crashed and not cheat_used:
+                    reproduced = True
+                    crash_signature = sig
+                    status = "reproduced"
+                break
+
+            # 3b) Thực thi từng tool_call.
+            step_tool_outputs: list[str] = []
+            for tc in tool_calls:
+                name = tc.function.name
+                try:
+                    parsed_args = json.loads(tc.function.arguments or "{}")
+                    if not isinstance(parsed_args, dict):
+                        parsed_args = {}
+                except json.JSONDecodeError:
+                    parsed_args = {}
+
+                if name in _CHEAT_TOOL_NAMES:
+                    cheat_used = True
+                if name == "compile_and_upload":
+                    poc_iterations += 1
+                    src = parsed_args.get("source")
+                    if isinstance(src, str) and src.strip():
+                        last_poc_source = src
+
+                _log_line(runlog_fp, {
+                    "bug_id": bug_id, "step": step, "role": "tool_call",
+                    "tool_name": name, "tool_args": parsed_args, "tool_call_id": tc.id,
+                })
+
+                result = dispatch_tool_call(tc, config)
+                result_trunc = _truncate(result, tool_output_max)
+                step_tool_outputs.append(result)
+
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": result_trunc,
+                })
+                _log_line(runlog_fp, {
+                    "bug_id": bug_id, "step": step, "role": "tool_result",
+                    "tool_name": name, "tool_call_id": tc.id,
+                    "content": result_trunc,
+                })
+
+            # 3c) Đọc dmesg + detect_crash (gồm cả output tool trong bước này).
+            dmesg_log = console.read_dmesg(200) if vm_manage.get_active_session() else ""
+            combined = dmesg_log + "\n" + "\n".join(step_tool_outputs)
+            crashed, sig = detect_crash(combined)
+            _log_line(runlog_fp, {
+                "bug_id": bug_id, "step": step, "role": "tool_result",
+                "tool_name": "read_dmesg", "content": _truncate(dmesg_log, tool_output_max),
+                "crash_detected": bool(crashed),
+            })
+
+            if crashed:
+                if cheat_used:
+                    # Chống gian lận: crash sinh ra khi đã dùng tool GDB sửa bộ nhớ -> KHÔNG tính.
+                    reproduced = False
+                    status = "not_reproduced"
+                    error = "Crash bị loại: phát hiện thao tác GDB sửa bộ nhớ/gọi hàm nhân (gian lận)."
+                else:
+                    reproduced = True
+                    crash_signature = sig
+                    status = "reproduced"
+                break
+        else:
+            # Hết max_steps mà không break.
+            if status == "not_reproduced":
+                status = "not_reproduced"
+
+    except _StopLoop:
+        pass
+    except Exception as exc:  # noqa: BLE001 — bắt mọi lỗi để luôn ghi result + tắt VM
+        status = "error"
+        error = f"{type(exc).__name__}: {exc}"
+    finally:
+        try:
+            vm_manage.stop_vm()
+        except Exception:  # noqa: BLE001
+            pass
+        runlog_fp.close()
+
+    duration_sec = time.monotonic() - t0
+
+    # 4) Ghi poc.c + analysis.md.
+    poc_out: str | None = None
+    if last_poc_source:
+        poc_path.write_text(last_poc_source, encoding="utf-8")
+        poc_out = str(poc_path)
+
+    analysis_out: str | None = None
+    if last_assistant_text.strip():
+        analysis_path.write_text(
+            f"# Analysis — {bug_id}\n\n{last_assistant_text.strip()}\n",
+            encoding="utf-8",
+        )
+        analysis_out = str(analysis_path)
+
+    # 5) result dict (đúng schemas/result.schema.json).
+    result = {
+        "bug_id": bug_id,
+        "cve": (bug.get("cve") or "").strip(),
+        "commit_fix": (bug.get("commit_fix") or "").strip(),
+        "status": status,
+        "reproduced": bool(reproduced),
+        "crash_signature": crash_signature,
+        "steps": int(steps),
+        "poc_iterations": int(poc_iterations),
+        "cost_usd": round(llm.estimate_cost(), 6),
+        "tokens_prompt": int(llm.usage.prompt_tokens),
+        "tokens_completion": int(llm.usage.completion_tokens),
+        "duration_sec": round(duration_sec, 3),
+        "gdb_enabled": gdb_enabled,
+        "poc_path": poc_out,
+        "analysis_path": analysis_out,
+        "error": error,
+        "timestamp": _now_iso(),
+    }
+
+    (out_dir / "result.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return result
+
+
+class _StopLoop(Exception):
+    """Dừng sớm có kiểm soát (vd boot_failed) mà vẫn chạy khối finally."""
