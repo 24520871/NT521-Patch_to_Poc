@@ -167,12 +167,22 @@ Bật/tắt qua `config.yaml > agent.tools.<nhóm>`. **Tối giản để chạy
 Thứ tự: **tối giản chạy được trước, GDB/ablation sau cùng.** Mỗi stage có ô tiêu chí hoàn thành (✅).
 
 ### Stage 0 — Môi trường WSL2
+
+**Tooling đã xong** (tự động hóa + cổng xác nhận, chạy trên MỖI máy):
+- [x] `env/setup_stage0.sh` — idempotent: kiểm KVM/CPU → `apt` cài gói → tạo `.venv` + `pip install` →
+      tự `cp config.example.yaml config.yaml` nếu thiếu → chạy `doctor` làm cổng cuối (`make setup`).
+- [x] `env/doctor.py` — cổng xác nhận read-only (không sudo): kiểm bins build+QEMU, import requirements,
+      `config.yaml`, `DEEPSEEK_API_KEY`; phân biệt BẮT BUỘC (quyết định exit code) vs TÙY CHỌN
+      (KVM/ccache/gdb → chỉ cảnh báo); in gợi ý apt/pip (`make doctor`).
+- [x] `.env.example` — mẫu nạp khóa từ env (`.env` gitignored; chỉ commit mẫu).
+
+**Chạy trên máy (per-machine, doctor xác nhận):**
 - [ ] WSL2 sẵn sàng; `ls -l /dev/kvm` có thiết bị (hoặc chấp nhận TCG chậm)
 - [ ] Cài: build-essential, bc, flex, bison, libelf-dev, libssl-dev, ccache, qemu-system-x86, busybox-static, gdb, cpio
-- [ ] `python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
-- [ ] `cp config/config.example.yaml config/config.yaml` + sửa `paths.*` theo máy
+- [ ] `.venv` + `pip install -r requirements.txt`
+- [ ] `config/config.yaml` có (setup tự tạo) + sửa `paths.*` theo máy
 - [ ] `export DEEPSEEK_API_KEY=sk-...` (KHÔNG ghi vào file)
-- [ ] ✅ **Hoàn thành:** môi trường build + QEMU + Python đều chạy; key đọc được từ env
+- [ ] ✅ **Hoàn thành:** `make doctor` trả mã **0** (build + QEMU + Python + key đều sẵn sàng; KVM có thể bỏ qua)
 
 ### Stage 1 — llm_client (DeepSeek + function calling)
 - [x] `LLMClient.__init__` khởi tạo OpenAI client trỏ DeepSeek (key từ env)
@@ -256,6 +266,8 @@ make report  # tổng hợp
 ## 11. Trạng thái hiện tại & việc tiếp theo
 
 **Hiện tại:** skeleton (cấu trúc + stub docstring) đã dựng; chưa điền logic thật; `dataset.csv` chỉ header.
+**Stage 0 tooling ĐÃ XONG** (`setup_stage0.sh` + `doctor.py` + `.env.example`, có `make setup`/`make doctor`);
+mỗi máy chạy `make setup` tới khi `make doctor` trả mã 0 là hoàn tất Stage 0. **Tiếp theo: Stage 1 — `llm_client`.**
 
 **Thứ tự điền thân (khớp §9):**
 `llm_client` → `console`/`vm_manage` → `code_browse` → `loop`/`detect` → `env/*` →

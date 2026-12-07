@@ -33,11 +33,17 @@ results/    -> output mỗi lỗi: result.json, run.jsonl, poc.c, console.log, a
 có thể ~10–15 (vẫn đạt mức "đủ tốt" ≥10).
 
 ## Bắt đầu (tóm tắt — chi tiết trong BUILD_PLAN.md)
+
+**Stage 0 — dựng môi trường (trong WSL2):**
 ```bash
-# Trong WSL2:
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp config/config.example.yaml config/config.yaml   # sửa đường dẫn theo máy
-export DEEPSEEK_API_KEY=sk-...                      # KHÔNG ghi vào file
+bash env/setup_stage0.sh         # cài gói + venv + tạo config.yaml, rồi chạy doctor
+export DEEPSEEK_API_KEY=sk-...    # KHÔNG ghi vào file (xem .env.example)
+make doctor                      # xác nhận lại: build + QEMU + Python + key đều OK
+```
+`make doctor` (hay `python3 env/doctor.py`) là cổng xác nhận Stage 0: chỉ ĐỌC trạng thái,
+trả mã != 0 khi còn thiếu, kèm gợi ý apt/pip để sửa.
+
+**Các stage sau (khi đã có hạ tầng):**
+```bash
 make env && make run && make eval && make report
 ```
