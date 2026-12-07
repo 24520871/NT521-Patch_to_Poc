@@ -54,14 +54,15 @@ unpack:
 	@test -n "$(T)" || { echo "Dung: make unpack T=<file.tar.gz>"; exit 1; }
 	bash env/unpack_infra.sh "$(T)"
 
+# run: chay toan dataset tuan tu. LIMIT=N de pilot N loi dau (do chi phi).
 run:
-	@echo "TODO Stage 6/7: python -m experiments.run_experiment --config config/config.yaml"
+	$(PY) -m experiments.run_experiment --config config/config.yaml $(if $(LIMIT),--limit $(LIMIT),)
 
 eval:
-	@echo "TODO Stage 6: python -m experiments.evaluate --results results/"
+	$(PY) -m experiments.evaluate --results results/
 
 report:
-	@echo "TODO Stage 6: python -m experiments.report --results results/ --out report.md"
+	$(PY) -m experiments.report --results results/ --out report.md --dataset $(DATASET)
 
 ablation:
 	@echo "TODO Stage 8: python -m experiments.ablation --results results/"

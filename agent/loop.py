@@ -174,6 +174,7 @@ def run_one(bug: dict, config: dict) -> dict:
     cheat_used = False
     last_assistant_text = ""
     last_poc_source: str | None = None
+    serial_capture: list[str] = []  # gộp kernel log để ghi console.log (evaluate chấm độc lập)
 
     llm = LLMClient(config)
     tools = get_tools(config)
@@ -207,6 +208,7 @@ def run_one(bug: dict, config: dict) -> dict:
         boot_msg = vm_manage.start_vm(bug_id)
         _log_line(runlog_fp, {"bug_id": bug_id, "step": 0, "role": "tool_result",
                               "tool_name": "start_vm", "content": _truncate(boot_msg, tool_output_max)})
+        serial_capture.append(f"=== boot {bug_id} ===\n{boot_msg}")
         if isinstance(boot_msg, str) and boot_msg.startswith("ERROR"):
             status = "boot_failed"
             error = boot_msg
@@ -250,6 +252,8 @@ def run_one(bug: dict, config: dict) -> dict:
             # 3a) Không gọi tool -> agent kết luận. Kiểm tra dmesg lần cuối rồi dừng.
             if not tool_calls:
                 final_log = vm_manage.get_active_session() and console.read_dmesg(200) or ""
+                if final_log:
+                    serial_capture.append(f"=== final dmesg ===\n{final_log}")
                 crashed, sig = detect_crash(final_log)
                 if crashed and not cheat_used:
                     reproduced = True
@@ -299,6 +303,7 @@ def run_one(bug: dict, config: dict) -> dict:
             # 3c) Đọc dmesg + detect_crash (gồm cả output tool trong bước này).
             dmesg_log = console.read_dmesg(200) if vm_manage.get_active_session() else ""
             combined = dmesg_log + "\n" + "\n".join(step_tool_outputs)
+            serial_capture.append(f"=== step {step} ===\n{combined}")
             crashed, sig = detect_crash(combined)
             _log_line(runlog_fp, {
                 "bug_id": bug_id, "step": step, "role": "tool_result",
@@ -336,7 +341,10 @@ def run_one(bug: dict, config: dict) -> dict:
 
     duration_sec = time.monotonic() - t0
 
-    # 4) Ghi poc.c + analysis.md.
+    # 4) Ghi console.log (kernel log gộp — evaluate.py chấm lại độc lập bằng detect_crash).
+    (out_dir / "console.log").write_text("\n".join(serial_capture), encoding="utf-8")
+
+    # 4b) Ghi poc.c + analysis.md.
     poc_out: str | None = None
     if last_poc_source:
         poc_path.write_text(last_poc_source, encoding="utf-8")

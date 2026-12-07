@@ -248,13 +248,15 @@ WSL2 + KVM, GCC 13.3.0, QEMU 8.2.2). Chỉ tick khi có bằng chứng thật:
       ⇒ **Stage 5 CHƯA hoàn thành** cho tới khi có log này.
 
 ### Stage 6 — experiments + pilot
-- [ ] `run_experiment.py` lặp dataset tuần tự, cộng dồn cost toàn cục + cảnh báo 70%
-- [ ] `evaluate.py` dùng chung `detect_crash`
-- [ ] `report.py` sinh report.md (tỷ lệ/chi phí/thời gian/số bước)
-- [ ] Thống kê nhẹ: tỷ lệ + Wilson CI; phân bố cost/time/steps (mean/median/p90); one-shot %; subsystem. (Tránh p-value 1 nhóm; Fisher chỉ cho ablation GDB on/off ở Stage 8)
-- [ ] So sánh với SyzDirect: lấy số TỪ BÀI BÁO (Table 9: 42%, 11.74h/18.85h), đặt cạnh số TB của ta (phút). GHI RÕ caveat khác tập dữ liệu → chỉ so bậc độ lớn, không apples-to-apples
-- [ ] **Pilot 2–3 lỗi** đo chi phí thật → ngoại suy; chỉnh `max_steps`/số lỗi nếu vượt
-- [ ] ✅ **Hoàn thành:** có report.md cho pilot + ước lượng chi phí full
+- [x] `run_experiment.py` lặp dataset tuần tự, cộng dồn cost toàn cục + cảnh báo 70% (trần/lỗi co lại theo ngân sách còn lại; dừng sạch khi chạm `usd_total`)
+- [x] `evaluate.py` dùng chung `detect_crash` (chấm lại độc lập từ `console.log`, đánh dấu ca lệch)
+- [x] `report.py` sinh report.md (tỷ lệ/chi phí/thời gian/số bước)
+- [x] Thống kê nhẹ: tỷ lệ + Wilson CI; phân bố cost/time/steps (mean/median/p90); one-shot %; subsystem. (Tránh p-value 1 nhóm; Fisher chỉ cho ablation GDB on/off ở Stage 8)
+- [x] So sánh với SyzDirect: lấy số TỪ BÀI BÁO (Table 9: 42%, 11.74h/18.85h), đặt cạnh số TB của ta (phút). GHI RÕ caveat khác tập dữ liệu → chỉ so bậc độ lớn, không apples-to-apples
+- [ ] **Pilot 2–3 lỗi** đo chi phí thật → ngoại suy; chỉnh `max_steps`/số lỗi nếu vượt *(cần kernel Stage 5 + API key)*
+- [ ] ✅ **Hoàn thành:** có report.md cho pilot + ước lượng chi phí full *(code xong + test logic offline; chờ chạy pilot thật)*
+
+> Thêm ở Stage 4/6: `loop.py` ghi `console.log` (kernel log gộp) để `evaluate.py` chấm lại độc lập. `make run` nhận `LIMIT=N` để pilot N lỗi đầu.
 
 ### Stage 7 — chạy full (thuần OOB, ~10–15 lỗi)
 - [ ] Điền lỗi OOB non-race (+3–4 dự phòng) vào `dataset.csv`, build nhân từng lỗi
