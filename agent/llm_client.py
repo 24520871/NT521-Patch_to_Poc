@@ -32,18 +32,27 @@ class LLMClient:
     def __init__(self, config: dict) -> None:
         from openai import OpenAI
 
-        api_key = os.environ.get("DEEPSEEK_API_KEY")
+        # .strip(): loại \r/\n/space thừa (vd .env lưu CRLF kiểu Windows) — nếu không,
+        # key dính '\r' sẽ tạo header Authorization bất hợp lệ -> LocalProtocolError
+        # (openai gói lại thành "Connection error." gây hiểu nhầm là lỗi mạng).
+        api_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
         if not api_key:
             raise RuntimeError("Thiếu biến môi trường DEEPSEEK_API_KEY")
 
         llm_cfg = config.get("llm", {})
+        # max_retries + timeout: DeepSeek thi thoảng rớt kết nối tạm thời; để SDK tự thử lại
+        # (exponential backoff) thay vì fail nguyên bug ngay ở một step.
         self.client = OpenAI(
             api_key=api_key,
             base_url=llm_cfg.get("base_url", "https://api.deepseek.com/v1"),
+            max_retries=int(llm_cfg.get("max_retries", 5)),
+            timeout=float(llm_cfg.get("request_timeout_sec", 120)),
         )
         self.model = llm_cfg.get("model", "deepseek-flash")
         self.temperature = llm_cfg.get("temperature", 0.4)
         self.max_tokens = llm_cfg.get("max_tokens", 4096)
+        # effort: low|high|max (DeepSeek V4 reasoning depth). None => dùng mặc định của model.
+        self.effort = llm_cfg.get("effort") or None
         self.price_per_1k_prompt = float(llm_cfg.get("price_per_1k_prompt", 0.0))
         self.price_per_1k_completion = float(llm_cfg.get("price_per_1k_completion", 0.0))
         self.usage = Usage()
@@ -64,6 +73,9 @@ class LLMClient:
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
+        # effort không thuộc schema OpenAI chuẩn -> gửi qua extra_body để SDK không chặn.
+        if self.effort:
+            kwargs["extra_body"] = {"effort": self.effort}
 
         resp = self.client.chat.completions.create(**kwargs)
         usage = getattr(resp, "usage", None)

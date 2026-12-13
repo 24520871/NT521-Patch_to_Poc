@@ -1,6 +1,8 @@
 # K-REPRO — phụ thuộc Python (pin version cụ thể ở Stage 1 sau khi test)
 # openai: client OpenAI-compatible để gọi DeepSeek (function calling gốc, KHÔNG MCP)
 openai
+# httpx: HTTP client mà openai dùng bên dưới (khai báo tường minh để không bị thiếu khi cài)
+httpx
 # pyyaml: đọc config/config.yaml
 pyyaml
 # pexpect: điều khiển VM qua serial console (run_cmd/read_dmesg)

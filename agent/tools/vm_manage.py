@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import shlex
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -104,8 +106,8 @@ def start_vm(bug_id: str) -> str:
         return f"ERROR: Không tìm thấy rootfs.img cho {bug_id} tại {rootfs}"
 
     cmdline = (
-        "console=ttyS0 earlyprintk=serial nokaslr oops=panic panic_on_warn=1 "
-        "kasan.fault=panic"
+        "console=ttyS0 root=/dev/ram earlyprintk=serial nokaslr oops=panic "
+        "panic_on_warn=1 kasan.fault=panic"
     )
 
     args = [
@@ -122,8 +124,12 @@ def start_vm(bug_id: str) -> str:
     if enable_kvm:
         args.insert(0, "-enable-kvm")
 
-    # Phân biệt initrd (cpio/gz) và ổ đĩa raw/qcow2
-    if rootfs.suffix in {".cpio", ".gz", ".img"} and "initrd" in rootfs.name.lower():
+    # Phân biệt initramfs (cpio/gz) và ổ đĩa raw/qcow2 theo magic bytes:
+    # gzip = 1f 8b, cpio newc = "070701". rootfs của dự án luôn là cpio.gz.
+    with open(rootfs, "rb") as _f:
+        _head = _f.read(6)
+    is_initramfs = _head[:2] == b"\x1f\x8b" or _head == b"070701"
+    if is_initramfs:
         args.extend(["-initrd", str(rootfs)])
     else:
         args.extend(["-drive", f"file={rootfs},format=raw,if=ide"])
@@ -135,18 +141,51 @@ def start_vm(bug_id: str) -> str:
         ])
 
     cmd_str = f"{shlex.quote(qemu_bin)} " + " ".join(shlex.quote(a) for a in args)
-    child = pexpect.spawn(cmd_str, encoding="utf-8", errors="replace", timeout=serial_timeout)
+    child = pexpect.spawn(cmd_str, encoding="utf-8", codec_errors="replace", timeout=serial_timeout)
 
-    prompt_regex = r"(?m)^[^\r\n]*[#\$]\s*$"
+    # Dấu nhắc shell đầu tiên của BusyBox ash hay bị escape ANSI (ESC[6n) và các dòng
+    # log kernel muộn (vd "input: ... Mouse") in đè lên, nên regex đòi dòng kết thúc
+    # bằng #/$ không khớp -> boot_failed flaky. Khắc phục: chờ boot lắng rồi ép một PS1
+    # marker cố định, và match marker KHÔNG neo cuối dòng (kệ rác in sau marker).
+    marker = "KREPRODY> "          # marker runtime (shell ghép từ 2 chuỗi, xem dưới)
+    prompt_regex = re.escape(marker)
+
+    # B1: đồng bộ với lúc /init báo rootfs sẵn sàng (chuỗi sạch, luôn in ra trước shell).
     try:
-        child.expect(prompt_regex, timeout=max(serial_timeout, 20))
+        child.expect(r"K-REPRO rootfs ready", timeout=max(serial_timeout, 25))
     except pexpect.TIMEOUT as exc:
-        tail = (child.before or "")[-1000:]
+        tail = (child.before or "")[-1500:]
         child.close(force=True)
-        return f"ERROR: Boot VM timeout cho {bug_id}: {exc}\nTail log:\n{tail}"
+        return f"ERROR: Boot VM timeout (init chưa sẵn sàng) cho {bug_id}: {exc}\nTail log:\n{tail}"
     except pexpect.EOF as exc:
-        tail = (child.before or "")[-1000:]
+        tail = (child.before or "")[-1500:]
         return f"ERROR: QEMU thoát sớm khi boot {bug_id}: {exc}\nTail log:\n{tail}"
+
+    # B2: ép PS1 marker cố định. Tách chuỗi để ECHO của lệnh (KRE''PRODY> ) KHÔNG chứa
+    # marker -> expect không khớp nhầm dòng echo. Thử lại vài lần phòng shell đọc input chậm.
+    time.sleep(0.5)
+    established = False
+    for _ in range(6):
+        child.sendline("export PS1='KRE''PRODY> '")
+        try:
+            child.expect(prompt_regex, timeout=4)
+            established = True
+            break
+        except pexpect.TIMEOUT:
+            continue
+        except pexpect.EOF as exc:
+            tail = (child.before or "")[-1500:]
+            return f"ERROR: QEMU thoát sớm khi boot {bug_id}: {exc}\nTail log:\n{tail}"
+    if not established:
+        tail = (child.before or "")[-1500:]
+        child.close(force=True)
+        return f"ERROR: Boot VM timeout (không ép được PS1) cho {bug_id}\nTail log:\n{tail}"
+    # Xả hết marker lặp còn tồn trong buffer để expect sau không khớp nhầm prompt cũ.
+    while True:
+        try:
+            child.expect(prompt_regex, timeout=1)
+        except (pexpect.TIMEOUT, pexpect.EOF):
+            break
 
     _CURRENT_SESSION = _VMSession(
         bug_id=bug_id,

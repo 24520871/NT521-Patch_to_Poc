@@ -7,9 +7,11 @@ llm:
   model: "deepseek-flash"
   temperature: 0.4
   max_tokens: 4096
-  # Giá token (USD / 1K token) để estimate_cost() — ĐIỀN giá thực DeepSeek Flash ở Stage 1
-  price_per_1k_prompt: 0.0
-  price_per_1k_completion: 0.0
+  effort: "max"          # low|high|max — độ sâu suy luận (V4). Để trống => mặc định model.
+  # Giá token (USD / 1K token) để estimate_cost() — ĐIỀN giá thực DeepSeek ở trang pricing.
+  # Giá tham khảo DeepSeek-V4.1-Flash (peak): ~$0.30/1M in, ~$1.20/1M out.
+  price_per_1k_prompt: 0.0003
+  price_per_1k_completion: 0.0012
 
 budget:
   usd_total: 20.0        # trần toàn bộ dự án

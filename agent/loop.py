@@ -167,6 +167,8 @@ def run_one(bug: dict, config: dict) -> dict:
     # Bộ đếm per-ca.
     steps = 0
     poc_iterations = 0
+    nudges = 0
+    max_nudges = int(loop_cfg.get("max_nudges", 3))
     reproduced = False
     crash_signature: str | None = None
     status = "not_reproduced"
@@ -249,7 +251,7 @@ def run_one(bug: dict, config: dict) -> dict:
 
             tool_calls = getattr(msg, "tool_calls", None)
 
-            # 3a) Không gọi tool -> agent kết luận. Kiểm tra dmesg lần cuối rồi dừng.
+            # 3a) Không gọi tool -> agent định kết luận (hoặc trả turn RỖNG). Kiểm dmesg.
             if not tool_calls:
                 final_log = vm_manage.get_active_session() and console.read_dmesg(200) or ""
                 if final_log:
@@ -259,6 +261,23 @@ def run_one(bug: dict, config: dict) -> dict:
                     reproduced = True
                     crash_signature = sig
                     status = "reproduced"
+                    break
+                # Chưa reproduce + chưa từng thử PoC -> đừng bỏ cuộc sớm (xử lý cả turn rỗng
+                # của model). Đẩy nudge buộc viết PoC rồi chạy tiếp, tối đa max_nudges lần.
+                if poc_iterations == 0 and nudges < max_nudges:
+                    nudges += 1
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Bạn CHƯA viết PoC nào và chưa thấy crash. KHÔNG kết luận vội. "
+                            "Dựa vào commit message + diff đã cho, hãy VIẾT NGAY một chương "
+                            "trình C hoàn chỉnh kích hoạt lỗi rồi gọi "
+                            "compile_and_upload(source=<mã C>, filename=\"poc.c\"); "
+                            "sau đó chạy trong VM bằng run_cmd và đọc dmesg. Hành động ngay, "
+                            "đừng chỉ đọc code."
+                        ),
+                    })
+                    continue
                 break
 
             # 3b) Thực thi từng tool_call.
