@@ -26,6 +26,18 @@ SYZDIRECT_REF = {
     "avg_time_overall_min": 18.85 * 60,   # 18.85 giờ (fail = timeout 24h)
 }
 
+# Phân loại tool theo 4 nhóm (RQ1.2) — GIỮ ĐỒNG BỘ với agent/tools/__init__.py.
+# gdb liệt kê sẵn tên Stage 8 để khi bật lên là tự phân loại đúng.
+TOOL_CATEGORIES: dict[str, set[str]] = {
+    "code_browse": {"show_patch", "read_file", "grep_code", "find_symbol", "find_refs"},
+    "vm_manage": {"start_vm", "reset_vm", "stop_vm", "compile_and_upload"},
+    "console": {"run_cmd", "read_dmesg", "send_signal"},
+    "gdb": {"set_breakpoint", "continue_run", "read_var", "read_mem", "backtrace"},
+}
+_TOOL_TO_CAT: dict[str, str] = {
+    name: cat for cat, names in TOOL_CATEGORIES.items() for name in names
+}
+
 
 # --------------------------------------------------------------------------- #
 # Thống kê nhẹ                                                                #
@@ -101,6 +113,91 @@ def _load_subsystems(dataset_path: str) -> dict[str, str]:
     except (OSError, csv.Error):
         pass
     return mapping
+
+
+def _collect_tool_usage(results_dir: str) -> dict[str, Any]:
+    """Đếm lượt agent CHỦ ĐỘNG gọi tool (role=tool_call) trong run.jsonl mỗi lỗi.
+
+    read_dmesg/start_vm tự động mỗi bước được ghi role=tool_result -> KHÔNG tính.
+    Trả: {"per_bug": [{cat:count,.., "_total":n}], "tool_counter": {name:n}, "n_runs": int}.
+    """
+    root = Path(results_dir)
+    per_bug: list[dict[str, int]] = []
+    tool_counter: dict[str, int] = {}
+    if not root.is_dir():
+        return {"per_bug": per_bug, "tool_counter": tool_counter, "n_runs": 0}
+
+    for bug_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        rl = bug_dir / "run.jsonl"
+        if not rl.is_file():
+            continue
+        cats: dict[str, int] = {c: 0 for c in TOOL_CATEGORIES}
+        cats["other"] = 0
+        total = 0
+        try:
+            lines = rl.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("role") != "tool_call":
+                continue
+            name = rec.get("tool_name")
+            if not name:
+                continue
+            total += 1
+            cat = _TOOL_TO_CAT.get(name, "other")
+            cats[cat] += 1
+            tool_counter[name] = tool_counter.get(name, 0) + 1
+        cats["_total"] = total
+        per_bug.append(cats)
+
+    return {"per_bug": per_bug, "tool_counter": tool_counter, "n_runs": len(per_bug)}
+
+
+def tool_usage_section(usage: dict[str, Any]) -> str:
+    """Dựng section Tool usage (RQ1.2): tổng/TB mỗi nhóm + chi tiết từng tool."""
+    per_bug: list[dict[str, int]] = usage["per_bug"]
+    n = usage["n_runs"]
+    if not n:
+        return ""
+    cats = list(TOOL_CATEGORIES) + ["other"]
+    totals = {c: sum(b.get(c, 0) for b in per_bug) for c in cats}
+    grand = sum(b.get("_total", 0) for b in per_bug)
+
+    lines = [
+        "## Tool usage (RQ1.2)",
+        "",
+        f"- **Tổng lượt gọi tool (agent chủ động):** {grand} qua {n} ca "
+        f"| TB **{grand / n:.1f}** lượt/ca",
+        "",
+        "| Nhóm tool | tổng lượt | TB/ca | % |",
+        "|---|---|---|---|",
+    ]
+    for c in cats:
+        if totals[c] == 0 and c == "other":
+            continue
+        pct = (totals[c] / grand * 100) if grand else 0.0
+        lines.append(f"| {c} | {totals[c]} | {totals[c] / n:.1f} | {pct:.0f}% |")
+
+    lines += ["", "**Chi tiết theo từng tool:**", "",
+              "| tool | nhóm | tổng lượt | TB/ca |", "|---|---|---|---|"]
+    for name, cnt in sorted(usage["tool_counter"].items(), key=lambda kv: (-kv[1], kv[0])):
+        lines.append(f"| {name} | {_TOOL_TO_CAT.get(name, 'other')} | {cnt} | {cnt / n:.1f} |")
+
+    lines += [
+        "",
+        "> Ghi chú: chỉ đếm bản ghi `role=tool_call` (agent chủ động gọi). "
+        "`read_dmesg`/`start_vm` chạy tự động mỗi bước (role=tool_result) KHÔNG tính.",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def _our_stats(results: list[dict]) -> dict[str, Any]:
@@ -232,6 +329,12 @@ def build_report(results_dir: str = "results", out: str = "report.md",
             rs = by_sub[s]
             md.append(f"| {s} | {sum(1 for r in rs if r.get('reproduced'))} | {len(rs)} |")
         md.append("")
+
+    # --- Tool usage (RQ1.2) ---
+    usage = _collect_tool_usage(results_dir)
+    section = tool_usage_section(usage)
+    if section:
+        md.append(section)
 
     # --- So sánh SyzDirect ---
     md.append(compare_to_syzdirect(stats))
