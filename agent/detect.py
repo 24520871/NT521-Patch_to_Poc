@@ -10,13 +10,17 @@ from __future__ import annotations
 import re
 
 # Dấu hiệu crash hợp lệ trong kernel log (dmesg/serial). Khớp 1 trong các mẫu này = crash.
+# SIẾT theo cấu trúc report THẬT: banner KASAN luôn là "BUG: KASAN: <loại> in <hàm>";
+# "Oops"/"WARNING" trần từng khớp nhầm chữ nằm trong CÂU LỆNH agent gõ (vd grep 'KASAN|Oops').
 CRASH_PATTERNS = [
-    r"BUG: KASAN",
-    r"KASAN:",
-    r"Kernel panic",
+    r"BUG: KASAN:",
+    r"BUG: KFENCE:",
+    r"BUG: unable to handle",
+    r"BUG: scheduling while atomic",
+    r"Kernel panic - not syncing",
     r"general protection fault",
-    r"Oops",
-    r"WARNING:",
+    r"Oops: ",                 # thật: "Oops: 0000 [#1] SMP" — có dấu ':' + nội dung
+    r"WARNING: CPU: \d+ PID:",  # thật: "WARNING: CPU: 1 PID: 69 at file:line func+off"
 ]
 
 # (Tùy chọn) các WARNING vô hại cần loại trừ — điền thêm khi thấy nhiễu trong pilot.
@@ -25,6 +29,10 @@ BENIGN_PATTERNS: list[str] = [
     r"WARNING: CPU: \d+ PID: \d+ at .*clockevents",
     r"WARNING:.*Unexpected gfp",
 ]
+
+# Dòng do agent GÕ LỆNH bị console echo lại (vd `dmesg | grep -E 'KASAN|Oops|...'`) KHÔNG
+# phải log nhân -> bỏ qua, tránh crash giả do từ khoá nằm trong chính câu lệnh grep.
+CMD_ECHO_RE = re.compile(r"\bgrep\b|dmesg\s*\||\|\s*grep")
 
 
 def detect_crash(log_text: str) -> tuple[bool, str | None]:
@@ -45,6 +53,9 @@ def detect_crash(log_text: str) -> tuple[bool, str | None]:
     benign_res = [re.compile(p) for p in BENIGN_PATTERNS]
 
     for line in log_text.splitlines():
+        # Dòng là CÂU LỆNH agent gõ (bị console echo), không phải log nhân -> bỏ qua.
+        if CMD_ECHO_RE.search(line):
+            continue
         for rx in crash_res:
             if rx.search(line):
                 # Bỏ qua nếu dòng này chỉ là WARNING vô hại đã biết.

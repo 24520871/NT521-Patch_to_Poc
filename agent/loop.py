@@ -37,6 +37,11 @@ _CHEAT_TOOL_NAMES = {
 
 _SYSTEM_PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "system_prompt.md"
 
+# Tool TRẢ OUTPUT TỪ VM/NHÂN — chỉ các tool này được đưa vào detect_crash. KHÔNG gồm
+# code_browse (read_file/grep_code/show_patch): mã nguồn có thể chứa "KASAN"/"BUG" trong
+# comment -> crash giả. (dmesg_log luôn được quét riêng.)
+_VM_OUTPUT_TOOLS = {"run_cmd", "read_dmesg", "read_console"}
+
 # Ép ĐÚNG hàm compile_and_upload (mạnh hơn tool_choice="required": model buộc phát 1 PoC C,
 # không né bằng read_file/grep/run_cmd như cake/packet đã làm).
 _FORCE_COMPILE = {"type": "function", "function": {"name": "compile_and_upload"}}
@@ -317,6 +322,7 @@ def run_one(bug: dict, config: dict) -> dict:
 
             # 3b) Thực thi từng tool_call.
             step_tool_outputs: list[str] = []
+            vm_output_this_step: list[str] = []   # chỉ output VM/nhân -> dò crash
             compile_failed_this_step = False
             for tc in tool_calls:
                 name = tc.function.name
@@ -343,6 +349,8 @@ def run_one(bug: dict, config: dict) -> dict:
                 result = dispatch_tool_call(tc, config)
                 result_trunc = _truncate(result, tool_output_max)
                 step_tool_outputs.append(result)
+                if name in _VM_OUTPUT_TOOLS:
+                    vm_output_this_step.append(result)
                 if name == "compile_and_upload" and "COMPILE_FAILED" in (result or ""):
                     compile_failed_this_step = True
 
@@ -357,9 +365,10 @@ def run_one(bug: dict, config: dict) -> dict:
                     "content": result_trunc,
                 })
 
-            # 3c) Đọc dmesg + detect_crash (gồm cả output tool trong bước này).
+            # 3c) Đọc dmesg + detect_crash. CHỈ quét dmesg + output VM (run_cmd/read_dmesg),
+            # KHÔNG quét output code_browse (mã nguồn có thể chứa "KASAN"/"BUG" trong comment).
             dmesg_log = console.read_dmesg(200) if vm_manage.get_active_session() else ""
-            combined = dmesg_log + "\n" + "\n".join(step_tool_outputs)
+            combined = dmesg_log + "\n" + "\n".join(vm_output_this_step)
             serial_capture.append(f"=== step {step} ===\n{combined}")
             crashed, sig = detect_crash(combined)
             _log_line(runlog_fp, {
