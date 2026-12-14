@@ -8,6 +8,7 @@ help:
 	@echo "  make setup     - (Stage 0) cai goi + venv + config, roi chay doctor"
 	@echo "  make doctor    - (Stage 0) kiem moi truong da san sang chua (read-only)"
 	@echo "  make env       - (Mang 1) build nhan + rootfs + snapshot + chuan bi dataset"
+	@echo "                   (BO QUA bug da co snapshot 'clean'; FORCE=1 de build lai)"
 	@echo "  make pack      - (Mang 1) dong goi env/build/ -> krepro-infra.tar.gz de ship"
 	@echo "  make unpack T=<file.tar.gz> - (may nhan) bung ha tang + kiem khop dataset"
 	@echo "  make run       - (Mang 3->2) chay agent toan dataset, TUAN TU 1 VM/lan"
@@ -41,6 +42,10 @@ env:
 	tab="$$(printf '\t')"; \
 	printf '%s\n' "$$pairs" | while IFS="$$tab" read -r bug sha; do \
 		[ -n "$$bug" ] || continue; \
+		if [ -z "$(FORCE)" ] && qemu-img snapshot -l "env/build/snapshots/$$bug.qcow2" 2>/dev/null | grep -qw clean; then \
+			echo "[env]  BO QUA $$bug (da co snapshot 'clean'; FORCE=1 de build lai)"; \
+			continue; \
+		fi; \
 		echo "[env]  -> $$bug ($$sha)"; \
 		bash env/build_kernel.sh "$$bug" "$$sha" || exit 1; \
 		bash env/make_snapshot.sh "$$bug" || exit 1; \
