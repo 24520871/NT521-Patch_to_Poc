@@ -54,9 +54,11 @@ unpack:
 	@test -n "$(T)" || { echo "Dung: make unpack T=<file.tar.gz>"; exit 1; }
 	bash env/unpack_infra.sh "$(T)"
 
-# run: chay toan dataset tuan tu. LIMIT=N de pilot N loi dau (do chi phi).
+# run: chay toan dataset tuan tu. LIMIT=N pilot N loi dau. FORCE=1 chay lai ca bug da xong.
+# Mac dinh BO QUA bug da co ket qua hop le (khong chay trung); moi lan chay sinh them
+# reports/run_<timestamp>.md rieng. `make report` dung report TONG (moi bug).
 run:
-	$(PY) -m experiments.run_experiment --config config/config.yaml $(if $(LIMIT),--limit $(LIMIT),)
+	$(PY) -m experiments.run_experiment --config config/config.yaml $(if $(LIMIT),--limit $(LIMIT),) $(if $(FORCE),--force,)
 
 eval:
 	$(PY) -m experiments.evaluate --results results/

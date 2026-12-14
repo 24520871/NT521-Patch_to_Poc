@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import copy
+import datetime
+import json
 import os
 import sys
 from pathlib import Path
@@ -19,6 +21,21 @@ from typing import Any
 import yaml
 
 from env.prepare_dataset import load_dataset
+
+# Trạng thái coi là "đã chạy xong hợp lệ" -> lần chạy sau BỎ QUA (không chạy trùng).
+# error/boot_failed là hỏng hạ tầng (mạng, boot...) -> KHÔNG tính là xong, sẽ chạy lại.
+_DONE_STATUSES = {"reproduced", "not_reproduced", "budget_exceeded", "timeout"}
+
+
+def _existing_status(results_dir: str, bug_id: str) -> str | None:
+    """Đọc status của result.json đã có (nếu có) để quyết định skip."""
+    rj = Path(results_dir) / bug_id / "result.json"
+    if not rj.is_file():
+        return None
+    try:
+        return json.loads(rj.read_text(encoding="utf-8")).get("status")
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def _load_config(config_path: str) -> dict[str, Any]:
@@ -35,8 +52,12 @@ def _load_config(config_path: str) -> dict[str, Any]:
     return data
 
 
-def main(config_path: str = "config/config.yaml", limit: int | None = None) -> int:
-    """Điểm vào `make run`. Trả 0 nếu chạy xong (kể cả có lỗi per-bug), != 0 nếu lỗi cấu hình."""
+def main(config_path: str = "config/config.yaml", limit: int | None = None,
+         force: bool = False) -> int:
+    """Điểm vào `make run`. Trả 0 nếu chạy xong (kể cả có lỗi per-bug), != 0 nếu lỗi cấu hình.
+
+    force=True: chạy lại cả bug đã có kết quả hợp lệ (mặc định BỎ QUA chúng).
+    """
     # import muộn: agent.loop kéo theo pexpect (POSIX) — chỉ cần khi THỰC SỰ chạy.
     from agent.loop import run_one
 
@@ -74,14 +95,26 @@ def main(config_path: str = "config/config.yaml", limit: int | None = None) -> i
     usd_per_bug = float(budget_cfg.get("usd_per_bug", 1.0))
     warn_fraction = float(budget_cfg.get("warn_at_fraction", 0.7))
 
+    results_dir = paths_cfg.get("results_dir", "./results")
+    run_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
     spent = 0.0
     warned = False
     results: list[dict] = []
+    ran_bug_ids: list[str] = []   # các bug THỰC SỰ chạy lần này (bỏ qua không tính)
 
     print(f"[run] {len(bugs)} lỗi | trần toàn cục ${usd_total:.2f} | trần/lỗi ${usd_per_bug:.2f}")
 
     for i, bug in enumerate(bugs, start=1):
         bug_id = bug.get("bug_id", f"bug_{i}")
+
+        # Chống chạy TRÙNG: bug đã có kết quả hợp lệ -> bỏ qua (trừ khi force).
+        if not force:
+            prev = _existing_status(results_dir, bug_id)
+            if prev in _DONE_STATUSES:
+                print(f"[run] ({i}/{len(bugs)}) {bug_id} — BỎ QUA (đã có kết quả "
+                      f"'{prev}'). Xoá results/{bug_id}/ hoặc dùng FORCE=1 để chạy lại.")
+                continue
 
         # Dừng sạch nếu đã chạm trần toàn cục TRƯỚC khi tốn thêm tiền.
         if spent >= usd_total:
@@ -108,6 +141,7 @@ def main(config_path: str = "config/config.yaml", limit: int | None = None) -> i
             }
 
         results.append(result)
+        ran_bug_ids.append(bug_id)
         spent += float(result.get("cost_usd", 0.0) or 0.0)
 
         print(f"[run]   -> status={result.get('status')} reproduced={result.get('reproduced')} "
@@ -120,9 +154,27 @@ def main(config_path: str = "config/config.yaml", limit: int | None = None) -> i
                   f"(>= {warn_fraction:.0%} của ${usd_total:.2f}) ***")
 
     repro = sum(1 for r in results if r.get("reproduced"))
-    print(f"\n[run] XONG: {repro}/{len(results)} reproduced | tổng chi phí ${spent:.4f}")
-    print(f"[run] Chi tiết ở {paths_cfg.get('results_dir', './results')}/<bug_id>/result.json. "
-          f"Chạy `make report` để tổng hợp.")
+    print(f"\n[run] XONG: {repro}/{len(results)} reproduced lần này | tổng chi phí ${spent:.4f}")
+
+    # Report RIÊNG cho lần chạy này (chỉ các bug vừa chạy), không ghi đè lần trước.
+    if ran_bug_ids:
+        try:
+            from experiments.report import build_report
+            reports_dir = Path("reports")
+            reports_dir.mkdir(parents=True, exist_ok=True)
+            run_report = str(reports_dir / f"run_{run_id}.md")
+            build_report(results_dir, out=run_report, dataset_path=dataset_path,
+                         only_bugs=set(ran_bug_ids),
+                         title=f"# K-REPRO — Run {run_id}")
+            print(f"[run] Report lần chạy: {run_report}")
+        except Exception as exc:  # noqa: BLE001 — report lỗi không được giết run
+            print(f"[run] (không dựng được report lần chạy: {exc})", file=sys.stderr)
+    else:
+        print("[run] (không có bug nào chạy lần này — tất cả đã có kết quả. "
+              "Dùng FORCE=1 để chạy lại.)")
+
+    print(f"[run] Chi tiết ở {results_dir}/<bug_id>/result.json. "
+          f"Chạy `make report` để dựng report TỔNG (mọi bug).")
     return 0
 
 
@@ -131,9 +183,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--config", default="config/config.yaml")
     ap.add_argument("--limit", type=int, default=None,
                     help="Chỉ chạy N lỗi đầu (pilot đo chi phí).")
+    ap.add_argument("--force", action="store_true",
+                    help="Chạy lại cả bug đã có kết quả hợp lệ (mặc định bỏ qua).")
     return ap.parse_args(argv)
 
 
 if __name__ == "__main__":
     args = _parse_args()
-    raise SystemExit(main(config_path=args.config, limit=args.limit))
+    raise SystemExit(main(config_path=args.config, limit=args.limit, force=args.force))

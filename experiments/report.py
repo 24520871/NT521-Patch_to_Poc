@@ -81,12 +81,14 @@ def _dist(xs: list[float]) -> dict[str, float]:
 # --------------------------------------------------------------------------- #
 # Thu thập dữ liệu                                                            #
 # --------------------------------------------------------------------------- #
-def _collect_results(results_dir: str) -> list[dict]:
+def _collect_results(results_dir: str, only_bugs: set[str] | None = None) -> list[dict]:
     root = Path(results_dir)
     out: list[dict] = []
     if not root.is_dir():
         return out
     for bug_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        if only_bugs is not None and bug_dir.name not in only_bugs:
+            continue
         rj = bug_dir / "result.json"
         if not rj.is_file():
             continue
@@ -115,7 +117,7 @@ def _load_subsystems(dataset_path: str) -> dict[str, str]:
     return mapping
 
 
-def _collect_tool_usage(results_dir: str) -> dict[str, Any]:
+def _collect_tool_usage(results_dir: str, only_bugs: set[str] | None = None) -> dict[str, Any]:
     """Đếm lượt agent CHỦ ĐỘNG gọi tool (role=tool_call) trong run.jsonl mỗi lỗi.
 
     read_dmesg/start_vm tự động mỗi bước được ghi role=tool_result -> KHÔNG tính.
@@ -128,6 +130,8 @@ def _collect_tool_usage(results_dir: str) -> dict[str, Any]:
         return {"per_bug": per_bug, "tool_counter": tool_counter, "n_runs": 0}
 
     for bug_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        if only_bugs is not None and bug_dir.name not in only_bugs:
+            continue
         rl = bug_dir / "run.jsonl"
         if not rl.is_file():
             continue
@@ -246,13 +250,21 @@ def compare_to_syzdirect(our_stats: dict) -> str:
 # Dựng report.md                                                             #
 # --------------------------------------------------------------------------- #
 def build_report(results_dir: str = "results", out: str = "report.md",
-                 dataset_path: str = "dataset/dataset.csv") -> str:
-    """Sinh report.md từ mọi result.json trong results_dir. Trả đường dẫn file đã ghi."""
-    results = _collect_results(results_dir)
+                 dataset_path: str = "dataset/dataset.csv",
+                 only_bugs: set[str] | None = None,
+                 title: str = "# K-REPRO — Report") -> str:
+    """Sinh report từ result.json trong results_dir. Trả đường dẫn file đã ghi.
+
+    only_bugs: nếu đặt, chỉ gộp các bug_id trong tập này (dùng cho report TỪNG LẦN CHẠY).
+               None = gộp tất cả bug (report tổng).
+    title: tiêu đề H1 của report.
+    """
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    results = _collect_results(results_dir, only_bugs)
     stats = _our_stats(results)
     subsys = _load_subsystems(dataset_path)
 
-    md: list[str] = ["# K-REPRO — Report", ""]
+    md: list[str] = [title, ""]
 
     if not results:
         md.append(f"_Chưa có result.json nào trong `{results_dir}/`. Chạy `make run` trước._")
@@ -331,7 +343,7 @@ def build_report(results_dir: str = "results", out: str = "report.md",
         md.append("")
 
     # --- Tool usage (RQ1.2) ---
-    usage = _collect_tool_usage(results_dir)
+    usage = _collect_tool_usage(results_dir, only_bugs)
     section = tool_usage_section(usage)
     if section:
         md.append(section)

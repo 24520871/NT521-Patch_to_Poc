@@ -5,6 +5,11 @@
 results/*
 !results/.gitkeep
 
+# Report sinh ra (tổng + từng lần chạy) — là output, dựng lại được, KHÔNG commit
+report.md
+report_*.md
+reports/
+
 # Config thật (chứa đường dẫn máy, có thể lộ thông tin) — chỉ commit config.example.yaml
 config/config.yaml
 
