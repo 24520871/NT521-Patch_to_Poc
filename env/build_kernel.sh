@@ -97,20 +97,24 @@ else
 fi
 
 # --- 3) Build bzImage (giữ vmlinux cho GDB/backtrace) ------------------------
-# GCC >= 13 + cây cũ: Kconfig của cây chỉ tắt -Warray-bounds cho gcc-11/12
-# (CC_NO_ARRAY_BOUNDS), nên với CONFIG_WERROR=y gcc-13 báo lỗi giả (vd. tg3.c).
-# Upstream sửa bằng 0da6e5fd6c37 "gcc: disable '-Warray-bounds' for gcc-13 too"
-# (v6.4). Ở đây áp ĐÚNG chính sách đó qua KCFLAGS, KHÔNG sửa nguồn nhân.
-# Chỉ là cảnh báo lúc biên dịch → không ảnh hưởng instrument KASAN.
+# Build nhân CŨ bằng toolchain MỚI (gcc-13+) sinh nhiều cảnh báo mới mà nhân cũ
+# chưa biết tắt; với CONFIG_WERROR=y (mặc định từ v5.15) chúng thành LỖI build, vd:
+#   -Warray-bounds (tg3.c), -Wformat (blk-iocost.c), -Wmaybe-uninitialized, ...
+# Mục tiêu ở đây là repro lỗ hổng, KHÔNG phải sạch cảnh báo -> hạ MỌI -Werror xuống
+# non-fatal qua KCFLAGS (áp lúc biên dịch, KHÔNG sửa nguồn nhân, KHÔNG đụng instrument
+# KASAN). -Wno-error demote tất cả; -Wno-array-bounds thêm để bớt ồn log.
 KCFLAGS="${KCFLAGS:-}"
-GCC_MAJOR="$(gcc -dumpversion | cut -d. -f1)"
-if [ "${GCC_MAJOR}" -ge 13 ] && ! grep -q '^CONFIG_CC_NO_ARRAY_BOUNDS=y' "${OBJ_DIR}/.config"; then
-  KCFLAGS="${KCFLAGS:+${KCFLAGS} }-Wno-array-bounds"
-  say "gcc-${GCC_MAJOR}: cây chưa có 0da6e5fd6c37 → KCFLAGS+=-Wno-array-bounds"
-fi
+KCFLAGS="${KCFLAGS:+${KCFLAGS} }-Wno-error -Wno-array-bounds"
+say "KCFLAGS += -Wno-error -Wno-array-bounds (build nhân cũ bằng toolchain mới)"
 
+# Host-tool (objtool/libsubcmd...) build RIÊNG, KHÔNG dùng KCFLAGS. Nhân cũ + gcc-13 làm
+# chúng fail vì -Werror (vd -Wuse-after-free trong tools/lib/subcmd/subcmd-util.h):
+#   - libsubcmd: 'ifneq ($(WERROR),0) CFLAGS += -Werror' -> WERROR=0 tắt.
+#   - objtool:   'CFLAGS := -Werror ... $(KBUILD_HOSTCFLAGS)' -> HOSTCFLAGS=-Wno-error (đứng sau) demote.
+# HOSTCFLAGS được APPEND vào KBUILD_HOSTCFLAGS nên không mất cờ nền của host build.
 say "build bzImage -j${JOBS} (có thể lâu)…"
 make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" CC="${CC}" KCFLAGS="${KCFLAGS}" \
+  HOSTCFLAGS="-Wno-error" WERROR=0 \
   -j"${JOBS}" bzImage
 
 cp -f "${OBJ_DIR}/arch/x86/boot/bzImage" "${OUT_DIR}/bzImage"
