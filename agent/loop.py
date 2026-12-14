@@ -37,6 +37,10 @@ _CHEAT_TOOL_NAMES = {
 
 _SYSTEM_PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "system_prompt.md"
 
+# Ép ĐÚNG hàm compile_and_upload (mạnh hơn tool_choice="required": model buộc phát 1 PoC C,
+# không né bằng read_file/grep/run_cmd như cake/packet đã làm).
+_FORCE_COMPILE = {"type": "function", "function": {"name": "compile_and_upload"}}
+
 
 # --------------------------------------------------------------------------- #
 # Tiện ích                                                                     #
@@ -59,7 +63,11 @@ def _poc_nudge_text(n: int) -> str:
         "trong VM: viết MỘT chương trình C hoàn chỉnh kích hoạt lỗi rồi gọi "
         "compile_and_upload(source=<mã C>, filename=\"poc.c\"), chạy bằng run_cmd, rồi đọc dmesg. "
         "Nếu lỗi kích hoạt bằng lệnh (tc/ip/ipset...), chạy đúng chuỗi lệnh đó trong VM. "
-        "Mục tiêu DUY NHẤT là làm KASAN/panic hiện trong dmesg."
+        "Mục tiêu DUY NHẤT là làm KASAN/panic hiện trong dmesg. "
+        "QUY TẮC C (tránh lỗi biên dịch hay gặp): #include <linux/types.h> và dùng __u32/__u16/__u8 "
+        "thay cho u32/u16/u8; KHÔNG include cả <net/if.h> lẫn <linux/if.h> (đụng IFF_*); KHÔNG tự "
+        "định nghĩa lại struct/enum đã có trong header uapi; khai báo đủ struct trước khi sizeof; "
+        "helper trả void thì đừng dùng làm giá trị."
     )
     if n >= 2:
         base = (
@@ -188,7 +196,7 @@ def run_one(bug: dict, config: dict) -> dict:
     nudges = 0
     empty_turns = 0
     last_nudge_step = 0
-    force_tool = False   # True -> lượt chat kế buộc tool_choice="required" (ép hành động, hết nói suông)
+    force_tool: Any = None   # != None -> lượt chat kế đặt tool_choice = giá trị này (ép hành động)
     max_nudges = int(loop_cfg.get("max_nudges", 8))
     poc_nudge_after = int(loop_cfg.get("poc_nudge_after", 8))   # sau N bước chưa có PoC -> ép
     poc_nudge_every = int(loop_cfg.get("poc_nudge_every", 4))   # giãn cách giữa 2 lần nudge
@@ -253,11 +261,11 @@ def run_one(bug: dict, config: dict) -> dict:
             steps = step
             cost_before = llm.estimate_cost()
             try:
-                # Ngay sau 1 nudge -> tool_choice="required": model BẮT BUỘC phát tool_call
-                # (không cho "nói suông"). Chỉ ép đúng lượt đó rồi trả về "auto".
+                # Ngay sau 1 nudge -> ép đúng hàm compile_and_upload (xem _FORCE_COMPILE):
+                # model BẮT BUỘC phát PoC, không né bằng đọc/nói. Chỉ ép lượt đó rồi về "auto".
                 msg = llm.chat(messages, tools=tools,
-                               tool_choice=("required" if force_tool else "auto"))
-                force_tool = False
+                               tool_choice=(force_tool or "auto"))
+                force_tool = None
             except Exception as exc:  # noqa: BLE001 — lỗi API
                 status = "error"
                 error = f"LLM chat lỗi ở step {step}: {exc}"
@@ -300,7 +308,7 @@ def run_one(bug: dict, config: dict) -> dict:
                 if nudges < max_nudges and empty_turns <= max_empty_turns:
                     nudges += 1
                     last_nudge_step = step
-                    force_tool = True
+                    force_tool = _FORCE_COMPILE
                     messages.append({"role": "user", "content": _poc_nudge_text(nudges)})
                     _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
                                           "content": "[nudge] turn rỗng, chưa có PoC -> ép hành động"})
@@ -377,13 +385,16 @@ def run_one(bug: dict, config: dict) -> dict:
             if compile_failed_this_step and not reproduced and nudges < max_nudges:
                 nudges += 1
                 last_nudge_step = step
-                force_tool = True
+                force_tool = _FORCE_COMPILE
                 messages.append({"role": "user", "content": (
                     "PoC vừa rồi LỖI BIÊN DỊCH (xem 'COMPILE_FAILED' + dòng lỗi gcc ở trên). "
-                    "ĐỌC KỸ dòng lỗi và SỬA ĐÚNG chỗ đó — thường là: bỏ việc tự định nghĩa lại "
-                    "struct/hằng đã có sẵn trong header kernel/uapi (vd struct nfgenmsg, nlmsghdr), "
-                    "thêm #include còn thiếu, hoặc sửa kiểu/tham số. Sau đó gọi lại "
-                    "compile_and_upload với mã C đã sửa. ĐỪNG đọc file khác — SỬA rồi COMPILE."
+                    "ĐỌC KỸ dòng lỗi và SỬA ĐÚNG chỗ đó. Các lỗi hay gặp & cách sửa: "
+                    "(1) 'redefinition of struct/enum' -> BỎ định nghĩa tự viết, dùng cái trong header uapi; "
+                    "(2) 'unknown type name u32/u16' -> #include <linux/types.h> và dùng __u32/__u16/__u8; "
+                    "(3) 'redeclaration of IFF_*' -> KHÔNG include cả <net/if.h> lẫn <linux/if.h>, chọn 1; "
+                    "(4) 'storage size ... isn't known' -> khai báo đủ struct trước khi sizeof; "
+                    "(5) 'void value not ignored' -> helper trả void thì đừng dùng làm giá trị. "
+                    "Sau đó gọi lại compile_and_upload với mã C đã sửa. ĐỪNG đọc file khác — SỬA rồi COMPILE."
                 )})
                 _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
                                       "content": "[nudge] compile lỗi -> ép sửa & compile lại"})
@@ -396,7 +407,7 @@ def run_one(bug: dict, config: dict) -> dict:
                     and (step - last_nudge_step) >= poc_nudge_every):
                 nudges += 1
                 last_nudge_step = step
-                force_tool = True
+                force_tool = _FORCE_COMPILE
                 messages.append({"role": "user", "content": _poc_nudge_text(nudges)})
                 _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
                                       "content": "[nudge] đọc quá nhiều, chưa có PoC -> ép hành động"})
