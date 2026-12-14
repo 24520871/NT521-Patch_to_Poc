@@ -1,7 +1,7 @@
 # K-REPRO — Makefile (skeleton). Các target hiện CHỈ nhắc việc, chưa chạy logic thật.
 # Chạy trong WSL2 (Linux), không chạy trên PowerShell/Windows.
 
-.PHONY: help setup doctor env run eval report ablation pack unpack clean
+.PHONY: help setup doctor env run run-bug eval report ablation pack unpack clean
 
 help:
 	@echo "K-REPRO targets:"
@@ -12,6 +12,7 @@ help:
 	@echo "  make pack      - (Mang 1) dong goi env/build/ -> krepro-infra.tar.gz de ship"
 	@echo "  make unpack T=<file.tar.gz> - (may nhan) bung ha tang + kiem khop dataset"
 	@echo "  make run       - (Mang 3->2) chay agent toan dataset, TUAN TU 1 VM/lan"
+	@echo "  make run-bug BUG=<id>[,<id>] - chay RIENG 1 vai loi (FORCE=1 chay lai bug da xong)"
 	@echo "  make eval      - cham crash (detect_crash dung chung) tren results/"
 	@echo "  make report    - tong hop ty le / chi phi / thoi gian / so buoc -> report.md"
 	@echo "  make ablation  - so sanh co/khong GDB"
@@ -64,6 +65,12 @@ unpack:
 # reports/run_<timestamp>.md rieng. `make report` dung report TONG (moi bug).
 run:
 	$(PY) -m experiments.run_experiment --config config/config.yaml $(if $(LIMIT),--limit $(LIMIT),) $(if $(FORCE),--force,)
+
+# run-bug: chay RIENG 1 (hoac vai) loi cho nhanh, khoi doi ca dataset tuan tu.
+# BUG=<bug_id>[,<bug_id>...] bat buoc. FORCE=1 de chay lai ca bug da co ket qua hop le.
+run-bug:
+	@test -n "$(BUG)" || { echo "Dung: make run-bug BUG=<bug_id>[,<id>...] [FORCE=1]"; exit 1; }
+	$(PY) -m experiments.run_experiment --config config/config.yaml --bug $(BUG) $(if $(FORCE),--force,)
 
 eval:
 	$(PY) -m experiments.evaluate --results results/

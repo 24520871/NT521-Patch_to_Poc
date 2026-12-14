@@ -83,7 +83,7 @@ def _load_dotenv(path: str = ".env") -> None:
 
 
 def main(config_path: str = "config/config.yaml", limit: int | None = None,
-         force: bool = False) -> int:
+         force: bool = False, only: list[str] | None = None) -> int:
     """Điểm vào `make run`. Trả 0 nếu chạy xong (kể cả có lỗi per-bug), != 0 nếu lỗi cấu hình.
 
     force=True: chạy lại cả bug đã có kết quả hợp lệ (mặc định BỎ QUA chúng).
@@ -116,7 +116,18 @@ def main(config_path: str = "config/config.yaml", limit: int | None = None,
         print(f"[run] LỖI dataset: {exc}", file=sys.stderr)
         return 1
 
-    if limit is not None and limit > 0:
+    # Lọc theo --bug: chạy RIÊNG 1 vài lỗi cho nhanh, khỏi đợi cả dataset tuần tự.
+    if only:
+        want = {b.strip() for item in only for b in item.split(",") if b.strip()}
+        all_ids = [bug.get("bug_id") for bug in bugs]
+        missing = want - set(all_ids)
+        if missing:
+            print(f"[run] LỖI --bug: không thấy bug_id: {', '.join(sorted(missing))}. "
+                  f"Có trong dataset: {', '.join(x for x in all_ids if x)}", file=sys.stderr)
+            return 1
+        bugs = [bug for bug in bugs if bug.get("bug_id") in want]
+
+    if limit is not None and limit > 0 and not only:
         bugs = bugs[:limit]
 
     if not bugs:
@@ -217,9 +228,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="Chỉ chạy N lỗi đầu (pilot đo chi phí).")
     ap.add_argument("--force", action="store_true",
                     help="Chạy lại cả bug đã có kết quả hợp lệ (mặc định bỏ qua).")
+    ap.add_argument("--bug", action="append", default=None, metavar="BUG_ID",
+                    help="Chỉ chạy (các) bug_id này — lặp lại (--bug A --bug B) hoặc phẩy "
+                         "(--bug A,B). Bỏ qua --limit khi dùng.")
     return ap.parse_args(argv)
 
 
 if __name__ == "__main__":
     args = _parse_args()
-    raise SystemExit(main(config_path=args.config, limit=args.limit, force=args.force))
+    raise SystemExit(main(config_path=args.config, limit=args.limit, force=args.force,
+                          only=args.bug))
