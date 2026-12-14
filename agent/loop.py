@@ -188,10 +188,11 @@ def run_one(bug: dict, config: dict) -> dict:
     nudges = 0
     empty_turns = 0
     last_nudge_step = 0
-    max_nudges = int(loop_cfg.get("max_nudges", 6))
+    force_tool = False   # True -> lượt chat kế buộc tool_choice="required" (ép hành động, hết nói suông)
+    max_nudges = int(loop_cfg.get("max_nudges", 8))
     poc_nudge_after = int(loop_cfg.get("poc_nudge_after", 8))   # sau N bước chưa có PoC -> ép
     poc_nudge_every = int(loop_cfg.get("poc_nudge_every", 4))   # giãn cách giữa 2 lần nudge
-    max_empty_turns = int(loop_cfg.get("max_empty_turns", 5))   # turn rỗng lặp quá -> mới bỏ cuộc
+    max_empty_turns = int(loop_cfg.get("max_empty_turns", 8))   # turn rỗng lặp quá -> mới bỏ cuộc
     reproduced = False
     crash_signature: str | None = None
     status = "not_reproduced"
@@ -252,7 +253,11 @@ def run_one(bug: dict, config: dict) -> dict:
             steps = step
             cost_before = llm.estimate_cost()
             try:
-                msg = llm.chat(messages, tools=tools)
+                # Ngay sau 1 nudge -> tool_choice="required": model BẮT BUỘC phát tool_call
+                # (không cho "nói suông"). Chỉ ép đúng lượt đó rồi trả về "auto".
+                msg = llm.chat(messages, tools=tools,
+                               tool_choice=("required" if force_tool else "auto"))
+                force_tool = False
             except Exception as exc:  # noqa: BLE001 — lỗi API
                 status = "error"
                 error = f"LLM chat lỗi ở step {step}: {exc}"
@@ -295,6 +300,7 @@ def run_one(bug: dict, config: dict) -> dict:
                 if nudges < max_nudges and empty_turns <= max_empty_turns:
                     nudges += 1
                     last_nudge_step = step
+                    force_tool = True
                     messages.append({"role": "user", "content": _poc_nudge_text(nudges)})
                     _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
                                           "content": "[nudge] turn rỗng, chưa có PoC -> ép hành động"})
@@ -303,6 +309,7 @@ def run_one(bug: dict, config: dict) -> dict:
 
             # 3b) Thực thi từng tool_call.
             step_tool_outputs: list[str] = []
+            compile_failed_this_step = False
             for tc in tool_calls:
                 name = tc.function.name
                 try:
@@ -328,6 +335,8 @@ def run_one(bug: dict, config: dict) -> dict:
                 result = dispatch_tool_call(tc, config)
                 result_trunc = _truncate(result, tool_output_max)
                 step_tool_outputs.append(result)
+                if name == "compile_and_upload" and "COMPILE_FAILED" in (result or ""):
+                    compile_failed_this_step = True
 
                 messages.append({
                     "role": "tool",
@@ -363,14 +372,31 @@ def run_one(bug: dict, config: dict) -> dict:
                     status = "reproduced"
                 break
 
+            # 3c-bis) PoC vừa biên dịch LỖI -> ép SỬA đúng lỗi gcc rồi compile lại
+            # (diệt kiểu ipset: compile fail 1 lần rồi bỏ mặc).
+            if compile_failed_this_step and not reproduced and nudges < max_nudges:
+                nudges += 1
+                last_nudge_step = step
+                force_tool = True
+                messages.append({"role": "user", "content": (
+                    "PoC vừa rồi LỖI BIÊN DỊCH (xem 'COMPILE_FAILED' + dòng lỗi gcc ở trên). "
+                    "ĐỌC KỸ dòng lỗi và SỬA ĐÚNG chỗ đó — thường là: bỏ việc tự định nghĩa lại "
+                    "struct/hằng đã có sẵn trong header kernel/uapi (vd struct nfgenmsg, nlmsghdr), "
+                    "thêm #include còn thiếu, hoặc sửa kiểu/tham số. Sau đó gọi lại "
+                    "compile_and_upload với mã C đã sửa. ĐỪNG đọc file khác — SỬA rồi COMPILE."
+                )})
+                _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
+                                      "content": "[nudge] compile lỗi -> ép sửa & compile lại"})
+
             # 3d) Nudge HÀNH VI: đã đọc nhiều bước mà CHƯA viết PoC nào -> ép hành động.
             # (Nudge cũ chỉ bắn khi turn RỖNG; đây bắt cả trường hợp đọc code triền miên —
             #  nguyên nhân ipset/cbq đốt 40 bước, 0 PoC.)
-            if (poc_iterations == 0 and nudges < max_nudges
+            elif (poc_iterations == 0 and nudges < max_nudges
                     and step >= poc_nudge_after
                     and (step - last_nudge_step) >= poc_nudge_every):
                 nudges += 1
                 last_nudge_step = step
+                force_tool = True
                 messages.append({"role": "user", "content": _poc_nudge_text(nudges)})
                 _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
                                       "content": "[nudge] đọc quá nhiều, chưa có PoC -> ép hành động"})
