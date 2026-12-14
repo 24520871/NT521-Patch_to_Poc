@@ -52,6 +52,36 @@ def _load_config(config_path: str) -> dict[str, Any]:
     return data
 
 
+def _load_dotenv(path: str = ".env") -> None:
+    """Nạp biến từ .env vào os.environ nếu CHƯA có sẵn trong môi trường.
+
+    Chỉ stdlib. Bỏ qua khi không có file. Mỗi dòng KEY=VALUE (cho phép tiền tố
+    'export '); bỏ dòng trống và dòng '#'. Strip khoảng trắng, \\r (CRLF kiểu
+    Windows) và cặp nháy bao ngoài. KHÔNG ghi đè biến đã export sẵn — môi trường
+    thật luôn thắng .env (vd DEEPSEEK_API_KEY=... trong .env ở gốc repo).
+    """
+    p = Path(path)
+    if not p.is_file():
+        return
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError:
+        return
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        if s.startswith("export "):
+            s = s[len("export "):]
+        key, _, val = s.partition("=")
+        key = key.strip()
+        val = val.strip().strip("\r")
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
 def main(config_path: str = "config/config.yaml", limit: int | None = None,
          force: bool = False) -> int:
     """Điểm vào `make run`. Trả 0 nếu chạy xong (kể cả có lỗi per-bug), != 0 nếu lỗi cấu hình.
@@ -66,6 +96,8 @@ def main(config_path: str = "config/config.yaml", limit: int | None = None,
     except (FileNotFoundError, ValueError) as exc:
         print(f"[run] LỖI config: {exc}", file=sys.stderr)
         return 1
+
+    _load_dotenv()  # nạp .env nếu có (biến đã export sẵn trong shell vẫn được giữ)
 
     if not os.environ.get("DEEPSEEK_API_KEY"):
         print("[run] CẢNH BÁO: chưa set DEEPSEEK_API_KEY — mọi lỗi sẽ fail khi gọi API.",
