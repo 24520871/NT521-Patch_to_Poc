@@ -72,6 +72,30 @@ OBJ_DIR_ABS="$(cd "${OBJ_DIR}" && pwd)"
     "${OBJ_DIR_ABS}/.config" "${FRAGMENT}" )
 make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" olddefconfig
 
+# --- 2b) Merge fragment RIÊNG của bug (env/configs/<bug_id>.config) ----------
+# Bật subsystem/sanitizer riêng để code lỗi được biên dịch & KASAN bắt được crash.
+BUG_FRAGMENT="$(cd "$(dirname "$0")" && pwd)/configs/${BUG_ID}.config"
+if [ -f "${BUG_FRAGMENT}" ]; then
+  say "merge fragment riêng của bug: ${BUG_FRAGMENT}"
+  ( cd "${KERNEL_SRC}" && ./scripts/kconfig/merge_config.sh -m \
+      -O "${OBJ_DIR_ABS}" \
+      "${OBJ_DIR_ABS}/.config" "${BUG_FRAGMENT}" )
+  make -C "${KERNEL_SRC}" O="$(readlink -f "${OBJ_DIR}")" olddefconfig
+  # Kiểm từng CONFIG_*=y đã THỰC SỰ vào .config chưa (olddefconfig có thể âm thầm bỏ
+  # nếu thiếu dependency hoặc symbol không tồn tại ở version kernel này).
+  while IFS= read -r _l; do
+    case "${_l}" in
+      CONFIG_*=y)
+        _sym="${_l%%=*}"
+        grep -q "^${_sym}=y\$" "${OBJ_DIR_ABS}/.config" \
+          || say "CẢNH BÁO: ${_sym} KHÔNG vào .config (thiếu dep hoặc không có ở version này) — bug có thể không trigger được."
+        ;;
+    esac
+  done < "${BUG_FRAGMENT}"
+else
+  say "CẢNH BÁO: không thấy env/configs/${BUG_ID}.config — subsystem của bug có thể CHƯA bật (dễ not_reproduced oan)."
+fi
+
 # --- 3) Build bzImage (giữ vmlinux cho GDB/backtrace) ------------------------
 # GCC >= 13 + cây cũ: Kconfig của cây chỉ tắt -Warray-bounds cho gcc-11/12
 # (CC_NO_ARRAY_BOUNDS), nên với CONFIG_WERROR=y gcc-13 báo lỗi giả (vd. tg3.c).
