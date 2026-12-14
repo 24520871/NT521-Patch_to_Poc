@@ -22,6 +22,11 @@ loop:
   max_steps: 40          # chặn lặp vô hạn
   timeout_sec: 1800      # timeout mỗi lỗi (giây)
   tool_output_max_chars: 4000  # cắt output tool dài trước khi nối vào messages
+  # Chống "đọc code triền miên mà không viết PoC" (xem agent/loop.py):
+  max_nudges: 6          # tổng số lần ép agent hành động
+  poc_nudge_after: 8     # sau N bước vẫn chưa viết PoC nào -> bắt đầu ép
+  poc_nudge_every: 4     # giãn cách (bước) giữa 2 lần ép
+  max_empty_turns: 5     # số turn RỖNG tối đa trước khi mới cho bỏ cuộc
 
 agent:
   tools:                 # bật/tắt từng nhóm tool

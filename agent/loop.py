@@ -52,6 +52,24 @@ def _truncate(text: str, max_chars: int) -> str:
     return text
 
 
+def _poc_nudge_text(n: int) -> str:
+    """Thông điệp ÉP agent ngừng đọc và thực sự kích hoạt lỗi trong VM (escalate theo n)."""
+    base = (
+        "DỪNG đọc code — bạn đã đọc đủ. Dựa vào commit message + diff đã có, HÀNH ĐỘNG NGAY "
+        "trong VM: viết MỘT chương trình C hoàn chỉnh kích hoạt lỗi rồi gọi "
+        "compile_and_upload(source=<mã C>, filename=\"poc.c\"), chạy bằng run_cmd, rồi đọc dmesg. "
+        "Nếu lỗi kích hoạt bằng lệnh (tc/ip/ipset...), chạy đúng chuỗi lệnh đó trong VM. "
+        "Mục tiêu DUY NHẤT là làm KASAN/panic hiện trong dmesg."
+    )
+    if n >= 2:
+        base = (
+            f"NHẮC LẠI (lần {n}): bạn vẫn đang lãng phí bước vào việc đọc. "
+            "LẦN NÀY bắt buộc phải có tool_call compile_and_upload (hoặc run_cmd chạy PoC/chuỗi "
+            "lệnh kích hoạt). Không đọc thêm file nào nữa. " + base
+        )
+    return base
+
+
 def _bug_description(bug: dict) -> str:
     parts = []
     for key in ("cve", "subsystem", "bug_type"):
@@ -168,7 +186,12 @@ def run_one(bug: dict, config: dict) -> dict:
     steps = 0
     poc_iterations = 0
     nudges = 0
-    max_nudges = int(loop_cfg.get("max_nudges", 3))
+    empty_turns = 0
+    last_nudge_step = 0
+    max_nudges = int(loop_cfg.get("max_nudges", 6))
+    poc_nudge_after = int(loop_cfg.get("poc_nudge_after", 8))   # sau N bước chưa có PoC -> ép
+    poc_nudge_every = int(loop_cfg.get("poc_nudge_every", 4))   # giãn cách giữa 2 lần nudge
+    max_empty_turns = int(loop_cfg.get("max_empty_turns", 5))   # turn rỗng lặp quá -> mới bỏ cuộc
     reproduced = False
     crash_signature: str | None = None
     status = "not_reproduced"
@@ -251,8 +274,9 @@ def run_one(bug: dict, config: dict) -> dict:
 
             tool_calls = getattr(msg, "tool_calls", None)
 
-            # 3a) Không gọi tool -> agent định kết luận (hoặc trả turn RỖNG). Kiểm dmesg.
+            # 3a) Không gọi tool -> agent kết luận (hoặc trả turn RỖNG). Kiểm dmesg.
             if not tool_calls:
+                empty_turns += 1
                 final_log = vm_manage.get_active_session() and console.read_dmesg(200) or ""
                 if final_log:
                     serial_capture.append(f"=== final dmesg ===\n{final_log}")
@@ -262,21 +286,18 @@ def run_one(bug: dict, config: dict) -> dict:
                     crash_signature = sig
                     status = "reproduced"
                     break
-                # Chưa reproduce + chưa từng thử PoC -> đừng bỏ cuộc sớm (xử lý cả turn rỗng
-                # của model). Đẩy nudge buộc viết PoC rồi chạy tiếp, tối đa max_nudges lần.
-                if poc_iterations == 0 and nudges < max_nudges:
+                # Agent đã THỬ PoC (poc_iterations>0) rồi mới kết luận -> tôn trọng, dừng.
+                if poc_iterations > 0:
+                    break
+                # Chưa viết PoC nào: ÉP hành động thay vì bỏ cuộc sớm (đây là lý do cake dừng
+                # ở bước 10 trước đây). Nudge escalate tới max_nudges; chỉ bỏ cuộc khi turn
+                # rỗng lặp lại quá nhiều (model thực sự kẹt).
+                if nudges < max_nudges and empty_turns <= max_empty_turns:
                     nudges += 1
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            "Bạn CHƯA viết PoC nào và chưa thấy crash. KHÔNG kết luận vội. "
-                            "Dựa vào commit message + diff đã cho, hãy VIẾT NGAY một chương "
-                            "trình C hoàn chỉnh kích hoạt lỗi rồi gọi "
-                            "compile_and_upload(source=<mã C>, filename=\"poc.c\"); "
-                            "sau đó chạy trong VM bằng run_cmd và đọc dmesg. Hành động ngay, "
-                            "đừng chỉ đọc code."
-                        ),
-                    })
+                    last_nudge_step = step
+                    messages.append({"role": "user", "content": _poc_nudge_text(nudges)})
+                    _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
+                                          "content": "[nudge] turn rỗng, chưa có PoC -> ép hành động"})
                     continue
                 break
 
@@ -341,6 +362,18 @@ def run_one(bug: dict, config: dict) -> dict:
                     crash_signature = sig
                     status = "reproduced"
                 break
+
+            # 3d) Nudge HÀNH VI: đã đọc nhiều bước mà CHƯA viết PoC nào -> ép hành động.
+            # (Nudge cũ chỉ bắn khi turn RỖNG; đây bắt cả trường hợp đọc code triền miên —
+            #  nguyên nhân ipset/cbq đốt 40 bước, 0 PoC.)
+            if (poc_iterations == 0 and nudges < max_nudges
+                    and step >= poc_nudge_after
+                    and (step - last_nudge_step) >= poc_nudge_every):
+                nudges += 1
+                last_nudge_step = step
+                messages.append({"role": "user", "content": _poc_nudge_text(nudges)})
+                _log_line(runlog_fp, {"bug_id": bug_id, "step": step, "role": "user",
+                                      "content": "[nudge] đọc quá nhiều, chưa có PoC -> ép hành động"})
         else:
             # Hết max_steps mà không break.
             if status == "not_reproduced":
