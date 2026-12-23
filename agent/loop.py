@@ -286,6 +286,7 @@ def run_one(bug: dict, config: dict) -> dict:
                 "content": _truncate(msg.content or "", tool_output_max),
                 "tokens_prompt": llm.usage.prompt_tokens,
                 "tokens_completion": llm.usage.completion_tokens,
+                "tokens_cache_hit": llm.usage.cache_hit_tokens,
                 "cost_usd_step": round(step_cost, 6),
                 "cost_usd_cumulative": round(llm.estimate_cost(), 6),
             })

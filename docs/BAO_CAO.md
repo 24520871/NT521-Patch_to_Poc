@@ -106,12 +106,20 @@
 ### 4.2. Bảng kết quả *(cập nhật từ `reports/` mới nhất)*
 | bug | status | reproduced | poc_iter | steps | cost (USD) |
 |---|---|---|---|---|---|
-| CVE-2023-31436 (qfq) | reproduced | ✓ | 5 | 37 | ~0.70 |
-| CVE-2022-27666 (esp6) | reproduced | ✓ | 7 | 34 | ~0.53 |
-| CVE-2022-0185 (fs_context) | not_reproduced | ✗ | 2 | 21 | ~0.22 |
-| CVE-2021-43267 (tipc) | not_reproduced | ✗ | 0 | 37 | ~0.73 |
-| CVE-2022-34918 (nft) | not_reproduced | ✗ | 1 | 18 | ~0.21 |
-| cake / cbq / htb / ipset / packet | not_reproduced | ✗ | [TODO] | [TODO] | [TODO] |
+| bug | status | repro | poc_iter | steps | cost **log** (USD) | cost **ước đúng** (USD) |
+|---|---|---|---|---|---|---|
+| CVE-2023-31436 (qfq) | reproduced | ✓ | 5 | 37 | 0.701 | ~0.16 |
+| CVE-2022-27666 (esp6) | reproduced | ✓ | 7 | 34 | 0.530 | ~0.17 |
+| CVE-2022-0185 (fs_context) | not_reproduced | ✗ | 2 | 21 | 0.224 | ~0.10 |
+| CVE-2021-43267 (tipc) | not_reproduced | ✗ | 0 | 37 | 0.727 | ~0.19 |
+| CVE-2022-34918 (nft) | not_reproduced | ✗ | 1 | 18 | 0.214 | ~0.08 |
+| cake-oob-ba91c49d | not_reproduced | ✗ | 0 | 16 | 0.669 | ~0.21 |
+| cbq-oob-caa4b35b | not_reproduced | ✗ | 4 | 27 | 0.270 | ~0.11 |
+| htb-oob-de5ca4c3 | not_reproduced | ✗ | 5 | 55 | 1.542 | ~0.38 |
+| CVE-2024-53141 (ipset) | not_reproduced | ✗ | 7 | 60 | 0.862 | ~0.21 |
+| packet-oob-c700525f | not_reproduced | ✗ | 0 | 21 | 0.335 | ~0.12 |
+
+> **⚠ Cột "cost log" là chi phí harness ĐANG log — bị thổi phồng ~2.3–4.3×** do tính sai (xem §5.6). Cột "cost ước đúng" là ước tính sau khi tính đúng giá cache-hit. Số liệu steps/poc_iter là từ các lần chạy trong quá trình phát triển — **cập nhật từ `reports/` mới nhất trước khi nộp**.
 
 **Tỉ lệ tái hiện: 2/10** *(cập nhật nếu chạy thêm)*. → bàn ở §5.
 
@@ -164,9 +172,16 @@ Trigger: dựng xfrm ESP6 state/policy, gửi message lớn → crypto `memcpy` 
 ### 5.5. Nhược/giới hạn 4 — Môi trường & công cụ
 - rootfs BusyBox thiếu công cụ chuẩn (`tc` không làm được cake/nft) → agent tốn bước dựng netlink tay.
 - Lỗi trigger bằng **syscall thô** (fs_context, tipc) không được công cụ CLI hỗ trợ → phải viết C PoC hoàn toàn.
-- [TODO: bàn chi phí/khả thi tổng (ngân sách $20 cho N bug).]
+- Về khả thi chi phí tổng: xem §5.6 (chi phí thật thấp hơn log nhiều → ngân sách $20 dư cho cả dataset).
 
-### 5.6. Về tính hợp lệ của thực nghiệm
+### 5.6. Nhược/giới hạn 5 — Hạch toán chi phí (phát hiện của đồ án)
+- **Phát hiện:** harness tính chi phí **thổi phồng ~2.3–4.3×**. Nguyên nhân: `llm_client` tính **mọi** input token theo giá **cache-MISS** ($0.66/1M), trong khi vòng lặp agent gửi lại prefix (system prompt + patch + lịch sử) mỗi bước → phần lặp đó là **cache-HIT, chỉ $0.022/1M (rẻ 30×)**. Input gấp **6–42×** output trong các run (context lặp) nên sai số dồn lại rất lớn.
+- **Bằng chứng:** đối chiếu bảng giá chính thức DeepSeek `deepseek-v4-pro` (off-peak: input cache-miss $0.66/1M, **cache-hit $0.022/1M**, output $1.98/1M) với cost harness log — xem cột "cost log" vs "cost ước đúng" ở §4.2.
+- **Hệ quả:** trần ngân sách dùng cost thổi phồng → **cắt run quá sớm** (vd htb "đụng trần $1.5" thực tế mới tiêu ~$0.38). Sửa xong, cùng ngân sách agent được chạy lâu/nhiều vòng hơn.
+- **Khắc phục (đề xuất/đã làm):** đọc `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens` từ `usage`, thêm giá `price_per_1k_cache_hit`, tính hit+miss+output riêng. *(Lưu ý: giá trên là off-peak; giờ cao điểm 01–04 & 06–10 UTC T2–T6 gấp đôi.)*
+- → **Bài học:** đánh giá *khả thi chi phí* của phương pháp phải tính đúng **context caching** — bỏ qua thì vừa báo sai chi phí, vừa làm chính sách ngân sách hoạt động sai.
+
+### 5.7. Về tính hợp lệ của thực nghiệm
 - `notes` trong dataset được đưa vào prompt (model đọc được) → phân biệt **gợi ý config/cơ chế từ commit** (công bằng) vs **mớm trigger cụ thể** (thổi phồng kết quả). [TODO: nêu rõ bạn chọn mức nào.]
 
 ---

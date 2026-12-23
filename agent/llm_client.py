@@ -7,6 +7,7 @@ class Usage:
     """Cộng dồn token + chi phí để chặn theo ngân sách."""
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    cache_hit_tokens: int = 0
     cost_usd: float = 0.0
 
     def add(
@@ -15,13 +16,29 @@ class Usage:
         completion_tokens: int,
         price_prompt_1k: float,
         price_completion_1k: float,
+        cache_hit_tokens: int = 0,
+        price_cache_hit_1k: float = 0.0,
     ) -> float:
-        """Cộng usage của một lượt gọi, trả về chi phí lượt đó."""
+        """Cộng usage của một lượt gọi, trả về chi phí lượt đó.
+
+        price_prompt_1k là giá input CACHE-MISS. Trong vòng lặp agent, phần prefix
+        lặp lại (system prompt + patch + lịch sử) được gửi lại mỗi bước là CACHE-HIT,
+        rẻ hơn ~30x -> tính RIÊNG: miss×giá_miss + hit×giá_hit + output×giá_out.
+        (Bỏ qua cache-hit, tính tất theo miss, làm cost thổi phồng 2-4x trong agent
+        nhiều bước — input thường gấp hàng chục lần output.)
+        """
         p_tok = prompt_tokens or 0
         c_tok = completion_tokens or 0
-        call_cost = (p_tok / 1000.0) * price_prompt_1k + (c_tok / 1000.0) * price_completion_1k
+        hit = min(cache_hit_tokens or 0, p_tok)
+        miss = p_tok - hit
+        call_cost = (
+            (miss / 1000.0) * price_prompt_1k
+            + (hit / 1000.0) * price_cache_hit_1k
+            + (c_tok / 1000.0) * price_completion_1k
+        )
         self.prompt_tokens += p_tok
         self.completion_tokens += c_tok
+        self.cache_hit_tokens += hit
         self.cost_usd += call_cost
         return call_cost
 
@@ -55,6 +72,11 @@ class LLMClient:
         self.effort = llm_cfg.get("effort") or None
         self.price_per_1k_prompt = float(llm_cfg.get("price_per_1k_prompt", 0.0))
         self.price_per_1k_completion = float(llm_cfg.get("price_per_1k_completion", 0.0))
+        # Giá input CACHE-HIT (DeepSeek rẻ ~30x so với miss). Thiếu -> dùng giá miss
+        # (giữ hành vi cũ, không giảm) để không vô tình tính thiếu.
+        self.price_per_1k_cache_hit = float(
+            llm_cfg.get("price_per_1k_cache_hit", self.price_per_1k_prompt)
+        )
         self.usage = Usage()
 
     def chat(
@@ -81,12 +103,20 @@ class LLMClient:
         usage = getattr(resp, "usage", None)
         prompt_tokens = getattr(usage, "prompt_tokens", 0) or 0
         completion_tokens = getattr(usage, "completion_tokens", 0) or 0
+        # DeepSeek trả prompt_cache_hit_tokens/prompt_cache_miss_tokens; fallback
+        # prompt_tokens_details.cached_tokens (định dạng OpenAI mới).
+        cache_hit = getattr(usage, "prompt_cache_hit_tokens", None)
+        if cache_hit is None:
+            details = getattr(usage, "prompt_tokens_details", None)
+            cache_hit = getattr(details, "cached_tokens", 0) if details else 0
 
         self.usage.add(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             price_prompt_1k=self.price_per_1k_prompt,
             price_completion_1k=self.price_per_1k_completion,
+            cache_hit_tokens=cache_hit or 0,
+            price_cache_hit_1k=self.price_per_1k_cache_hit,
         )
         return resp.choices[0].message
 

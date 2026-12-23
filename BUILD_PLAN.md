@@ -14,7 +14,7 @@ một **LLM agent**. Mục đích **học thuật / phòng thủ**.
 |---|---|
 | Số lỗi | **Thuần OOB non-race**; KernelCTF chỉ có ~15–16 ca OOB nên thực tế ~**10–15 ca** (đạt "đủ tốt" ≥10). Loại race (`has_race=false`) |
 | Ngân sách | ~20 USD tổng; trần mặc định ~1 USD/lỗi |
-| LLM | **DeepSeek Flash**, API tương thích OpenAI. Base `https://api.deepseek.com/v1`, model `deepseek-flash` |
+| LLM | **DeepSeek v4-pro**, API tương thích OpenAI. Base `https://api.deepseek.com/v1`, model `deepseek-v4-pro` |
 | Nối LLM ↔ tool | **Function calling GỐC** (`tools`/`tool_calls`). **KHÔNG MCP, KHÔNG tự parse JSON** |
 | Hạ tầng | 1 máy Linux có KVM (ở đây **WSL2**); **tuần tự 1 VM/lần**; build 1 nhân/lỗi tại `git checkout <commit_fix>^`; snapshot để reset nhanh |
 | Khóa API | Đọc từ env `DEEPSEEK_API_KEY`. Không hardcode, không commit |
@@ -157,7 +157,7 @@ Bật/tắt qua `config.yaml > agent.tools.<nhóm>`. **Tối giản để chạy
 - Trần `budget.usd_per_bug` → vượt: `status=budget_exceeded`, dừng lỗi đó.
 - `loop.max_steps` (vd 40) + `loop.timeout_sec` → chặn lặp vô hạn.
 - Cắt output tool dài (`loop.tool_output_max_chars`); đọc mã theo khoảng dòng, không nhồi cả file.
-- **Pilot 2–3 lỗi TRƯỚC** để đo token/chi phí thật DeepSeek Flash rồi ngoại suy cho 15–20 lỗi.
+- **Pilot 2–3 lỗi TRƯỚC** để đo token/chi phí thật DeepSeek v4-pro rồi ngoại suy cho 15–20 lỗi.
 - Cộng dồn `cost_usd` toàn cục; cảnh báo ở `budget.warn_at_fraction` (70%).
 
 ---

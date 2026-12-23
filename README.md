@@ -7,7 +7,7 @@ bằng một **LLM agent**. Mục đích **học thuật / phòng thủ**. Bản
 > Xem **[BUILD_PLAN.md](BUILD_PLAN.md)** để biết kế hoạch và checklist từng stage.
 
 ## Cốt lõi kỹ thuật
-- **LLM:** DeepSeek Flash qua API **tương thích chuẩn OpenAI** (`https://api.deepseek.com/v1`, model `deepseek-flash`).
+- **LLM:** DeepSeek v4-pro qua API **tương thích chuẩn OpenAI** (`https://api.deepseek.com/v1`, model `deepseek-v4-pro`).
 - **Nối LLM ↔ công cụ:** **function calling GỐC** (trường `tools` / `tool_calls` của API).
   **KHÔNG dùng MCP, KHÔNG tự parse JSON.** (Bài báo K-REPRO gốc dùng FastMCP/MCP server; bản mini
   này cố ý đơn giản hóa sang function calling gốc cho nhẹ và dễ debug.)
