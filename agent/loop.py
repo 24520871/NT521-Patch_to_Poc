@@ -61,6 +61,132 @@ def _truncate(text: str, max_chars: int) -> str:
     return text
 
 
+# --------------------------------------------------------------------------- #
+# steps.md — nhật ký DỄ ĐỌC các bước chính LLM đã làm (sinh lại từ run.jsonl)   #
+# --------------------------------------------------------------------------- #
+def _one_line(text: Any, n: int = 80) -> str:
+    s = " ".join(str(text).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _md_cell(text: Any) -> str:
+    return _one_line(str(text).replace("|", "\\|"), 90)
+
+
+_TOOL_ICON = {
+    "read_file": "📖", "grep_code": "🔎", "show_patch": "📄",
+    "compile_and_upload": "🛠️", "start_vm": "🖥️", "reset_vm": "🖥️", "stop_vm": "🖥️",
+    "run_cmd": "▶️", "read_dmesg": "📜", "read_console": "📜",
+}
+
+_STATUS_EMOJI = {
+    "reproduced": "✅", "not_reproduced": "❌", "budget_exceeded": "💸",
+    "timeout": "⏱️", "boot_failed": "⚠️", "build_failed": "⚠️", "error": "⚠️",
+}
+
+
+def _args_summary(name: str, args: Any) -> str:
+    if not isinstance(args, dict):
+        return ""
+    if name == "read_file":
+        p = args.get("path") or args.get("file") or "?"
+        a, b = args.get("start_line"), args.get("end_line")
+        return f"{p}:{a}-{b}" if (a or b) else str(p)
+    if name == "grep_code":
+        return repr(args.get("pattern") or args.get("query") or "")
+    if name == "compile_and_upload":
+        return str(args.get("filename") or "poc.c")
+    if name in ("run_cmd", "read_console"):
+        return _one_line(args.get("cmd") or args.get("command") or "", 60)
+    if name == "read_dmesg":
+        return f"{args.get('lines') or ''} dòng".strip()
+    if name == "show_patch":
+        return str(args.get("bug_id") or "")
+    for v in args.values():
+        if isinstance(v, str) and v.strip():
+            return _one_line(v, 50)
+    return ""
+
+
+def _result_summary(name: str, content: Any, crash: bool) -> str:
+    r = str(content or "")
+    if crash:
+        return "💥 CRASH trong dmesg"
+    if r.startswith("ERROR"):
+        return "❌ " + _one_line(r, 70)
+    if name == "compile_and_upload":
+        return "❌ compile lỗi" if "COMPILE_FAILED" in r else "✓ biên dịch & nạp VM"
+    return _one_line(r, 70) or "—"
+
+
+def _write_steps_md(runlog_path: Path, out_dir: Path, bug_id: str,
+                    result: dict, final_text: str) -> None:
+    """Đọc run.jsonl -> viết steps.md (bảng các bước chính, cho người đọc)."""
+    rows: list[dict] = []
+    try:
+        for line in runlog_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rows.append(json.loads(line))
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    # Ghép tool_result (có tool_call_id) về đúng tool_call để lấy kết quả.
+    res_by_id = {
+        r["tool_call_id"]: r for r in rows
+        if r.get("role") == "tool_result" and r.get("tool_call_id")
+    }
+
+    body: list[str] = []
+    for r in rows:
+        role = r.get("role")
+        step = r.get("step", "")
+        if role == "assistant" and (r.get("content") or "").strip():
+            body.append(f"| {step} | 💭 {_md_cell(r['content'])} | |")
+        elif role == "tool_call":
+            name = r.get("tool_name", "?")
+            icon = _TOOL_ICON.get(name, "🔧")
+            args = _md_cell(_args_summary(name, r.get("tool_args")))
+            matched = res_by_id.get(r.get("tool_call_id"), {})
+            out = _md_cell(_result_summary(
+                name, matched.get("content"), bool(matched.get("crash_detected"))))
+            body.append(f"| {step} | {icon} `{name}`({args}) | {out} |")
+        elif role == "user" and str(r.get("content", "")).startswith("[nudge]"):
+            body.append(f"| {step} | 🩹 _nudge: {_md_cell(str(r['content'])[7:].strip(' -'))}_ | |")
+        elif role == "tool_result" and r.get("tool_name") == "read_dmesg" and r.get("crash_detected"):
+            body.append(f"| {step} | 💥 **CRASH phát hiện** | `{_one_line(result.get('crash_signature') or '', 90)}` |")
+        elif role == "tool_result" and r.get("tool_name") == "start_vm":
+            ok = not str(r.get("content", "")).startswith("ERROR")
+            body.append(f"| {step} | 🖥️ `start_vm` | {'✓ VM booted' if ok else '⚠️ boot lỗi'} |")
+
+    emoji = _STATUS_EMOJI.get(result.get("status", ""), "")
+    header = [
+        f"# Các bước LLM tái hiện — {bug_id}",
+        "",
+        "| | |",
+        "|---|---|",
+        f"| CVE | {result.get('cve') or '—'} |",
+        f"| Kết quả | {emoji} **{result.get('status')}** (reproduced={result.get('reproduced')}) |",
+        f"| Số bước | {result.get('steps')} |",
+        f"| PoC biên dịch | {result.get('poc_iterations')} lần |",
+        f"| Thời gian | {result.get('duration_sec')}s |",
+        f"| Chi phí | ${result.get('cost_usd')} |",
+        f"| Crash signature | `{_one_line(result.get('crash_signature') or '—', 120)}` |",
+        "",
+        "## Diễn tiến các bước",
+        "",
+        "| Bước | LLM làm gì | Kết quả |",
+        "|---|---|---|",
+    ]
+    footer = [
+        "",
+        "## Kết luận của agent",
+        "",
+        (final_text or "").strip() or "*(agent không để lại kết luận)*",
+    ]
+    (out_dir / "steps.md").write_text(
+        "\n".join(header + body + footer) + "\n", encoding="utf-8")
+
+
 def _poc_nudge_text(n: int) -> str:
     """Thông điệp ÉP agent ngừng đọc và thực sự kích hoạt lỗi trong VM (escalate theo n)."""
     base = (
@@ -481,6 +607,13 @@ def run_one(bug: dict, config: dict) -> dict:
     (out_dir / "result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+
+    # steps.md — nhật ký dễ đọc; lỗi ở đây KHÔNG được làm hỏng kết quả run.
+    try:
+        _write_steps_md(runlog_path, out_dir, bug_id, result, last_assistant_text)
+    except Exception:  # noqa: BLE001
+        pass
+
     return result
 
 
