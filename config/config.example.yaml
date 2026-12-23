@@ -4,7 +4,7 @@
 llm:
   provider: deepseek
   base_url: "https://api.deepseek.com/v1"   # tương thích chuẩn OpenAI
-  model: "deepseek-flash"
+  model: "deepseek-v4-pro"
   temperature: 0.4
   max_tokens: 4096
   effort: "max"          # low|high|max — độ sâu suy luận (V4). Để trống => mặc định model.
@@ -14,9 +14,9 @@ llm:
   #   v4-pro (off-peak):   miss  $0.66/1M, hit  $0.022/1M, out  $1.98/1M
   # LƯU Ý: prefix lặp lại mỗi bước trong vòng lặp agent là cache-HIT -> phải khai báo
   # price_per_1k_cache_hit, nếu không cost bị thổi phồng 2-4x.
-  price_per_1k_prompt: 0.0003        # = input cache-MISS
-  price_per_1k_cache_hit: 0.000006   # = input cache-HIT
-  price_per_1k_completion: 0.0012
+  price_per_1k_prompt: 0.00066       # = input cache-MISS (v4-pro off-peak)
+  price_per_1k_cache_hit: 0.000022   # = input cache-HIT  (v4-pro off-peak)
+  price_per_1k_completion: 0.00198
 
 budget:
   usd_total: 20.0        # trần toàn bộ dự án

@@ -39,7 +39,7 @@ Mỗi khi một lỗ hổng bảo mật trong nhân Linux được vá, bản v�
 |---|---|---|
 | Lớp lỗi | **OOB (out-of-bounds) non-race** | Kích hoạt tất định, không phụ thuộc đua luồng → dễ tái lập, dễ đánh giá |
 | Số lỗi | 10 lỗi (mục tiêu "đủ tốt" ≥10; KernelCTF chỉ có ~15–16 ca OOB) | Cân bằng độ bao phủ với thời gian/ngân sách |
-| LLM | **DeepSeek Flash** qua API tương thích OpenAI | Chi phí thấp, hỗ trợ function calling |
+| LLM | **DeepSeek v4-pro** (`effort=max`) qua API tương thích OpenAI | Suy luận mạnh + function calling gốc; chi phí/ca vẫn thấp (~$0.1–0.4) |
 | Nối LLM ↔ công cụ | **Function calling GỐC** (không MCP, không tự parse JSON) | Nhẹ, dễ debug — chủ ý đơn giản hoá so với FastMCP/MCP của bài báo |
 | Hạ tầng | 1 máy Linux có KVM (WSL2), chạy **tuần tự 1 VM/lần** | Phần cứng sẵn có |
 | Oracle crash | **KASAN** (Kernel Address Sanitizer) | Dấu hiệu crash bộ nhớ rõ ràng, có call-trace |
@@ -218,7 +218,7 @@ Trích theo lịch sử git và checklist `BUILD_PLAN.md`:
 
 ### 4.1. Thiết lập
 
-- Model: `deepseek-flash`, `effort=max`, `temperature=0.4`, `max_tokens=4096`.
+- Model: `deepseek-v4-pro`, `effort=max`, `temperature=0.4`, `max_tokens=4096`.
 - Vòng lặp: `max_steps=60`, `timeout_sec=2700`, trần `usd_per_bug≈1.0`, trần toàn cục `usd_total≈20`.
 - Chạy **tuần tự 1 VM/lỗi**; nhóm tool bật: code_browse + vm_manage + console (gdb tắt — để dành ablation).
 - Mỗi lần chạy sinh `reports/run_<timestamp>.md` riêng; `make report` tổng hợp mọi bug.
