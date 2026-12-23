@@ -229,14 +229,20 @@ Kịch bản chính lặp lại đúng pipeline §2.1 cho từng lỗi trong dat
 
 ### 4.3. Kết quả tổng hợp *(cập nhật số từ `reports/` mới nhất trước khi nộp)*
 
-| bug | status | reproduced | poc_iter | steps | cost (USD) |
-|---|---|---|---|---|---|
-| CVE-2023-31436 (qfq) | reproduced | ✓ | 5 | 37 | ~0.70 |
-| CVE-2022-27666 (esp6) | reproduced | ✓ | 7 | 34 | ~0.53 |
-| CVE-2022-0185 (fs_context) | not_reproduced | ✗ | 2 | 21 | ~0.22 |
-| CVE-2021-43267 (tipc) | not_reproduced | ✗ | 0 | 37 | ~0.73 |
-| CVE-2022-34918 (nft) | not_reproduced | ✗ | 1 | 18 | ~0.21 |
-| cake / cbq / htb / ipset / packet | not_reproduced | ✗ | *(cập nhật)* | *(cập nhật)* | *(cập nhật)* |
+| bug | status | reproduced | poc_iter | steps | cost **log** (USD) | cost **ước đúng** (USD) |
+|---|---|---|---|---|---|---|
+| CVE-2023-31436 (qfq) | reproduced | ✓ | 5 | 37 | 0.701 | ~0.16 |
+| CVE-2022-27666 (esp6) | reproduced | ✓ | 7 | 34 | 0.530 | ~0.17 |
+| CVE-2022-0185 (fs_context) | not_reproduced | ✗ | 2 | 21 | 0.224 | ~0.10 |
+| CVE-2021-43267 (tipc) | not_reproduced | ✗ | 0 | 37 | 0.727 | ~0.19 |
+| CVE-2022-34918 (nft) | not_reproduced | ✗ | 1 | 18 | 0.214 | ~0.08 |
+| cake-oob-ba91c49d | not_reproduced | ✗ | 0 | 16 | 0.669 | ~0.21 |
+| cbq-oob-caa4b35b | not_reproduced | ✗ | 4 | 27 | 0.270 | ~0.11 |
+| htb-oob-de5ca4c3 | not_reproduced | ✗ | 5 | 55 | 1.542 | ~0.38 |
+| CVE-2024-53141 (ipset) | not_reproduced | ✗ | 7 | 60 | 0.862 | ~0.21 |
+| packet-oob-c700525f | not_reproduced | ✗ | 0 | 21 | 0.335 | ~0.12 |
+
+> **⚠ Cột "cost log" bị thổi phồng ~2.3–4.3×** do harness tính thiếu giá cache-hit (xem §5.6); cột "cost ước đúng" là sau khi tính đúng. Steps/poc_iter là số trong quá trình phát triển — cập nhật từ `reports/` mới nhất trước khi nộp.
 
 **Tỷ lệ tái hiện: 2/10** (qfq, esp6). Với n=10, khoảng tin cậy Wilson 95% ≈ *(report.py tự tính; xấp xỉ 5–52%)* — mẫu nhỏ nên con số này chỉ mang tính minh hoạ bậc độ lớn.
 
@@ -272,7 +278,7 @@ Khung `ablation.py` + Fisher exact đã dựng sẵn; tuy nhiên nhóm tool `gdb
 ### 5.1. Ưu điểm của phương pháp
 
 - **Tự động hoá thật sự:** từ patch → PoC mà không cần chuyên gia viết tay từng lỗi.
-- **Chi phí thấp cho ca thành công:** qfq ~0.70 USD, esp6 ~0.53 USD — rẻ hơn nhiều so với công sức người.
+- **Chi phí thấp cho ca thành công:** qfq ~0.16 USD, esp6 ~0.17 USD (chi phí thật sau khi tính đúng giá cache-hit — xem §5.6; con số harness log là 0.70/0.53 bị thổi phồng) — rẻ hơn nhiều so với công sức người.
 - **Tận dụng tri thức sẵn của LLM** về các lỗ hổng nổi tiếng (model "biết" cơ chế qfq).
 - **Kiến trúc kỷ luật về dữ liệu:** oracle dùng chung + schema cứng + evaluate chấm lại độc lập → số liệu đáng tin, chống "tự chấm tự đúng".
 - **So với fuzzing có hướng (SyzDirect):** bài báo K-REPRO (Table 9) báo SyzDirect ~42% nhưng mất **11.74–18.85 giờ/ca**; phương pháp LLM của ta chạy ở quy mô **phút/ca**. *Caveat quan trọng:* khác tập dữ liệu (Syzbot vs KernelCTF-OOB), nên chỉ so **bậc độ lớn thời gian**, không phải apples-to-apples.
@@ -293,7 +299,15 @@ qfq ăn nhưng cake không, dù cùng kiểu gợi ý. Nguyên nhân: (a) trigge
 
 rootfs BusyBox thiếu công cụ chuẩn (`tc`/`nft`/`ipset` không đủ) → agent tốn bước dựng netlink bằng tay. Lỗi trigger bằng **syscall thô** (fs_context, tipc) buộc phải viết PoC C hoàn toàn. ⇒ chi phí/khả thi phụ thuộc mức "giàu công cụ" của môi trường đích.
 
-### 5.6. Về tính hợp lệ của thực nghiệm
+### 5.6. Hạn chế 5 — hạch toán chi phí (phát hiện của đồ án)
+
+Nhóm phát hiện harness **tính chi phí thổi phồng ~2.3–4.3×**. Nguyên nhân: `llm_client` tính **mọi** input token theo giá **cache-MISS** ($0.66/1M với `deepseek-v4-pro`, off-peak), trong khi vòng lặp agent gửi lại prefix (system prompt + patch + lịch sử) ở mỗi bước → phần lặp đó là **cache-HIT, chỉ $0.022/1M (rẻ 30×)**. Do input gấp **6–42×** output trong các run (context lặp lại), sai số dồn lại rất lớn (xem cột "cost log" vs "ước đúng" §4.3).
+
+**Hệ quả:** trần ngân sách dùng cost thổi phồng → **cắt run quá sớm**; ví dụ htb báo "đụng trần $1.5" thực tế mới tiêu ~$0.38. Sửa xong, cùng ngân sách agent được chạy nhiều vòng hơn, và chi phí thật/ca chỉ ~$0.08–0.38 → ngân sách $20 **dư** cho cả dataset.
+
+**Khắc phục:** đọc `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens` từ `usage`, thêm giá `price_per_1k_cache_hit`, tính hit+miss+output riêng. *(Giá trên là off-peak; giờ cao điểm 01–04 & 06–10 UTC T2–T6 gấp đôi.)* ⇒ **Bài học:** đánh giá *khả thi chi phí* của phương pháp LLM phải tính đúng **context caching** — bỏ qua thì vừa báo sai chi phí vừa làm chính sách ngân sách hoạt động sai.
+
+### 5.7. Về tính hợp lệ của thực nghiệm
 
 Trường `notes` của dataset được đưa vào prompt (model đọc được). Cần phân biệt **gợi ý cơ chế rút từ commit** (công bằng) với **mớm trigger cụ thể** (thổi phồng kết quả). Nhóm chọn mức *(ghi rõ: chỉ cung cấp mô tả cơ chế + diff, không mớm bước trigger)* để kết quả phản ánh đúng năng lực agent.
 
