@@ -9,8 +9,13 @@ llm:
   max_tokens: 4096
   effort: "max"          # low|high|max — độ sâu suy luận (V4). Để trống => mặc định model.
   # Giá token (USD / 1K token) để estimate_cost() — ĐIỀN giá thực DeepSeek ở trang pricing.
-  # Giá tham khảo DeepSeek-V4.1-Flash (peak): ~$0.30/1M in, ~$1.20/1M out.
-  price_per_1k_prompt: 0.0003
+  # DeepSeek có 3 bậc: input cache-MISS, input cache-HIT (rẻ ~30x), output.
+  #   Flash (peak):        miss ~$0.30/1M, hit ~$0.006/1M, out ~$1.20/1M
+  #   v4-pro (off-peak):   miss  $0.66/1M, hit  $0.022/1M, out  $1.98/1M
+  # LƯU Ý: prefix lặp lại mỗi bước trong vòng lặp agent là cache-HIT -> phải khai báo
+  # price_per_1k_cache_hit, nếu không cost bị thổi phồng 2-4x.
+  price_per_1k_prompt: 0.0003        # = input cache-MISS
+  price_per_1k_cache_hit: 0.000006   # = input cache-HIT
   price_per_1k_completion: 0.0012
 
 budget:
